@@ -28,10 +28,20 @@ final class ExternalFileIndexRepository {
             $qb->expr()->eq('user_id', $qb->createNamedParameter($user)),
             $qb->expr()->eq('bytes', $qb->createNamedParameter($bytes, IQueryBuilder::PARAM_INT)),
             $qb->expr()->eq('sha256', $qb->createNamedParameter($sha256))
-        )->orderBy('file_id', 'ASC')->setMaxResults(max(1, min(100, $limit)));
+        )->orderBy('file_id', 'ASC')->setMaxResults(max(1, min(101, $limit)));
         $result = $qb->executeQuery();
         try { return $result->fetchAllAssociative(); }
         finally { $result->closeCursor(); }
+    }
+
+    /** @return list<array<string,mixed>> Bounded candidate pool; callers still revalidate access before display. */
+    public function exifCandidates(string $user, int $limit = 500): array {
+        $qb=$this->db->getQueryBuilder();
+        $qb->select('file_id','path','bytes','media_type','mtime','etag','metadata_json')->from('apc_external_files')->where(
+            $qb->expr()->eq('user_id',$qb->createNamedParameter($user)),
+            $qb->expr()->isNotNull('metadata_json')
+        )->orderBy('file_id','ASC')->setMaxResults(max(1,min(1000,$limit)));
+        $result=$qb->executeQuery(); try{return $result->fetchAllAssociative();}finally{$result->closeCursor();}
     }
 
     public function save(string $user, array $file): void {

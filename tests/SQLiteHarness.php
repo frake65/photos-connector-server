@@ -30,7 +30,7 @@ namespace OCP\AppFramework\Http {
 namespace OCP\DB {
     interface ISchemaWrapper {}
     class Types {
-        public const BOOLEAN = 'boolean', BIGINT = 'bigint', STRING = 'string', TEXT = 'text';
+        public const BOOLEAN = 'boolean', BIGINT = 'bigint', INTEGER = 'integer', STRING = 'string', TEXT = 'text';
     }
 }
 namespace OCP\DB\QueryBuilder {
@@ -65,6 +65,17 @@ namespace OCA\Photos\Album {
 }
 namespace OCP\Lock {
     interface ILockingProvider { public const LOCK_SHARED = 1, LOCK_EXCLUSIVE = 2; }
+}
+namespace OCP\BackgroundJob {
+    interface IJobList { public function add(string $jobClass, mixed $argument = null): void; public function has(string $jobClass,mixed $argument): bool; }
+    class QueuedJob { protected function __construct() {} public function setAllowParallelRuns(bool $allow): void {} }
+    class TimedJob { protected function __construct() {} public function setInterval(int $interval): void {} public function setTimeSensitivity(int $sensitivity): void {} }
+}
+namespace OCP\AppFramework\Utility { interface ITimeFactory {} }
+namespace OCP { class Server { public static function get(string $class): mixed { throw new \RuntimeException('No Nextcloud container in standalone tests'); } } }
+namespace OCP\AppFramework\Http\Attribute {
+    #[\Attribute] class NoAdminRequired {}
+    #[\Attribute] class NoCSRFRequired {}
 }
 namespace TestHarness {
     class Connection implements \OCP\IDBConnection {
@@ -106,6 +117,7 @@ namespace TestHarness {
         public function from(string $table, ?string $alias = null): self { $this->table = $table . ($alias ? ' ' . $alias : ''); return $this; }
         public function insert(string $table): self { $this->operation = 'insert'; $this->table = $table; return $this; }
         public function update(string $table): self { $this->operation = 'update'; $this->table = $table; return $this; }
+        public function delete(string $table): self { $this->operation = 'delete'; $this->table = $table; return $this; }
         public function values(array $values): self { $this->values = $values; return $this; }
         public function set(string $key, string $value): self { $this->values[$key] = $value; return $this; }
         public function where(string ...$where): self { $this->where = $where; return $this; }
@@ -114,9 +126,11 @@ namespace TestHarness {
         public function andWhere(string ...$where): self { array_push($this->where, ...$where); return $this; }
         public function expr(): self { return $this; }
         public function orX(string ...$where): string { return '(' . implode(' OR ', $where) . ')'; }
+        public function andX(string ...$where): string { return '(' . implode(' AND ', $where) . ')'; }
         public function eq(string $key, string $parameter): string { return "$key = $parameter"; }
         public function isNotNull(string $key): string { return "$key IS NOT NULL"; }
         public function gt(string $key, string $parameter): string { return "$key > $parameter"; }
+        public function lt(string $key, string $parameter): string { return "$key < $parameter"; }
         // Match Nextcloud's IExpressionBuilder: column comparisons use eq('a.id', 'm.asset_id'); there is no col().
         public function innerJoin(string $fromAlias,string $joinTable,string $alias,string $condition): self { $this->joins[]="INNER JOIN $joinTable $alias ON $condition"; return $this; }
         public function createNamedParameter(mixed $value, mixed $type = null): string {
@@ -129,6 +143,7 @@ namespace TestHarness {
                 'select' => 'SELECT ' . ($this->columns ?? '*') . ' FROM ' . $this->table . ($this->joins ? ' ' . implode(' ', $this->joins) : ''),
                 'insert' => 'INSERT INTO ' . $this->table . ' (' . implode(',', array_keys($this->values)) . ') VALUES (' . implode(',', $this->values) . ')',
                 'update' => 'UPDATE ' . $this->table . ' SET ' . implode(',', array_map(fn ($key) => "$key = " . $this->values[$key], array_keys($this->values))),
+                'delete' => 'DELETE FROM ' . $this->table,
             };
             if ($this->where) { $sql .= ' WHERE ' . implode(' AND ', $this->where); }
             $sql .= $this->order;
@@ -154,20 +169,21 @@ namespace TestHarness {
         public function apply(\PDO $pdo): void { foreach ($this->tables as $table) { $table->apply($pdo); } }
     }
     class Table {
-        private array $columns = [], $indices = [];
+        private array $columns = [], $indices = [], $primary = [];
         public function __construct(private string $name) {}
         public function hasColumn(string $name): bool { return isset($this->columns[$name]); }
         public function hasIndex(string $name): bool { foreach ($this->indices as $index) { if ($index[1] === $name) { return true; } } return false; }
         public function addColumn(string $name, string $type, array $options): void {
             $this->columns[$name] = !empty($options['autoincrement']) ? 'INTEGER PRIMARY KEY AUTOINCREMENT'
-                : (in_array($type, ['bigint', 'boolean'], true) ? 'INTEGER' : 'TEXT') . (!empty($options['notnull']) ? ' NOT NULL' : '')
+                : (in_array($type, ['bigint', 'boolean', 'integer'], true) ? 'INTEGER' : 'TEXT') . (!empty($options['notnull']) ? ' NOT NULL' : '')
                     . (array_key_exists('default', $options) ? ' DEFAULT ' . (int)$options['default'] : '');
         }
-        public function setPrimaryKey(array $columns): void {}
+        public function setPrimaryKey(array $columns): void { $this->primary = $columns; }
         public function addUniqueIndex(array $columns, string $name): void { $this->indices[] = [$columns, $name, true]; }
         public function addIndex(array $columns, string $name): void { $this->indices[] = [$columns, $name, false]; }
         public function apply(\PDO $pdo): void {
             $columns = array_map(fn ($key) => "$key " . $this->columns[$key], array_keys($this->columns));
+            if ($this->primary !== [] && !str_contains(implode(' ', $columns), 'AUTOINCREMENT')) { $columns[] = 'PRIMARY KEY (' . implode(',', $this->primary) . ')'; }
             $pdo->exec('CREATE TABLE ' . $this->name . ' (' . implode(',', $columns) . ')');
             foreach ($this->indices as [$keys, $name, $unique]) {
                 $pdo->exec('CREATE ' . ($unique ? 'UNIQUE ' : '') . "INDEX $name ON {$this->name} (" . implode(',', $keys) . ')');

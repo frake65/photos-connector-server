@@ -25,6 +25,8 @@ $inventoryV2Migration = new OCA\ApplePhotosConnector\Migration\Version008800Date
 $inventoryV2Migration->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
 $reconciliationMigration = new OCA\ApplePhotosConnector\Migration\Version009000Date20261014000000();
 $reconciliationMigration->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+$scanManagementMigration = new OCA\ApplePhotosConnector\Migration\Version009100Date20261015000000();
+$scanManagementMigration->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
 $schema->apply($pdo);
 $contentMigration->postSchemaChange(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
 require __DIR__ . '/fresh-install.php';
@@ -60,6 +62,9 @@ require __DIR__ . '/inventory-idempotency.php';
 inventoryIdempotencyScenarios($pdo);
 require __DIR__ . '/reconciliation.php';
 reconciliationScenarios(new TestHarness\Connection($pdo), $pdo);
+require __DIR__ . '/scan-management.php';
+scanManagementScenarios(new TestHarness\Connection($pdo),$pdo);
+scanClaimConcurrencyScenario();
 externalFileIndexConcurrencyScenario();
 inventoryIdempotencyConcurrencyScenario();
 echo "All standalone SQLite tests passed.\n";

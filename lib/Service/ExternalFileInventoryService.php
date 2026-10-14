@@ -13,6 +13,7 @@ final class ExternalFileInventoryService {
     public const DEFAULT_BATCH_SIZE = 25;
     public const MAX_BATCH_SIZE = 100;
     public const MAX_DIRECTORY_CHILDREN = 5000;
+    public const MAX_PENDING_DIRECTORIES = 5000;
     public const MAX_FILE_BYTES = 268435456; // avoid an unbounded single-file hash workload
     public const MAX_HASH_BYTES_PER_BATCH = 67108864;
 
@@ -23,9 +24,11 @@ final class ExternalFileInventoryService {
      * Cursor shape: {root:string,folder:string,offset:int,queue:string[]}; opaque to callers and resumable.
      * A null SHA indicates hashing was deferred by the file-size or per-batch budget; no partial hash is stored.
      */
-    public function scanBatch(string $user, string $approvedFolder, ?string $cursor = null, int $limit = self::DEFAULT_BATCH_SIZE): array {
+    public function scanBatch(string $user, string $approvedFolder, ?string $cursor = null, int $limit = self::DEFAULT_BATCH_SIZE,
+        bool $includeSubfolders = true, ?callable $isSeen = null, ?callable $markSeen = null, bool $explicitProfileScan = false,
+        bool $calculateSha = true, bool $calculateExif = true, ?callable $heartbeat = null): array {
         if ($user === '') { throw new \InvalidArgumentException('User required'); }
-        if (!$this->settings->enabled($user, AssetReconciliationSettings::EXTERNAL_INVENTORY)) {
+        if (!$explicitProfileScan && !$this->settings->enabled($user, AssetReconciliationSettings::EXTERNAL_INVENTORY)) {
             throw new \DomainException('External file inventory is disabled');
         }
         $rootPath = UploadTargetService::validateFolder($approvedFolder);
@@ -34,21 +37,63 @@ final class ExternalFileInventoryService {
         $userFolder = $this->root->getUserFolder($user);
         $processed = []; $visited = 0; $hashBytesRemaining = self::MAX_HASH_BYTES_PER_BATCH; $hashedInBatch = false;
         while (count($processed) < $limit && $visited < $limit * 4 && $state !== null) {
+            if($heartbeat!==null)$heartbeat();
             $folderPath = $state['folder'];
-            $folder = $userFolder->get($folderPath);
-            if (!$folder instanceof Folder) { throw new \UnexpectedValueException('Selected inventory path is not a folder'); }
-            $listing = $folder->getDirectoryListing();
+            $queue=$state['queue'];
+            try {
+                $folder = $userFolder->get($folderPath);
+                if (!$folder instanceof Folder) { throw new \UnexpectedValueException('Selected inventory path is not a folder'); }
+                $listing = $folder->getDirectoryListing();
+            } catch (\Throwable) {
+                $processed[]=['path'=>$folderPath,'status'=>'directoryUnavailable','error'=>'directory_unavailable'];
+                $state=$queue===[]?null:['root'=>$rootPath,'folder'=>array_shift($queue),'offset'=>0,'queue'=>$queue];
+                continue;
+            }
+            if($heartbeat!==null)$heartbeat();
+            $currentFolderId=(int)$folder->getId();
+            if($folderPath!==$rootPath&&$isSeen!==null&&$isSeen($currentFolderId)) {
+                $processed[]=['fileId'=>$currentFolderId,'path'=>$folderPath,'status'=>'duplicateVisibleSkipped'];
+                $state=$queue===[]?null:['root'=>$rootPath,'folder'=>array_shift($queue),'offset'=>0,'queue'=>$queue];
+                continue;
+            }
+            if($markSeen!==null) {
+                $markSeen($currentFolderId);
+            }
             if (count($listing) > self::MAX_DIRECTORY_CHILDREN) {
-                throw new \LengthException('Selected folder exceeds the supported entry-count limit');
+                $processed[]=['path'=>$folderPath,'status'=>'directoryTooLarge','error'=>'directory_entry_limit'];
+                $state=$queue===[]?null:['root'=>$rootPath,'folder'=>array_shift($queue),'offset'=>0,'queue'=>$queue];
+                continue;
             }
             $offset = $state['offset'];
             while ($offset < count($listing) && count($processed) < $limit && $visited < $limit * 4) {
+                if($heartbeat!==null)$heartbeat();
                 $node = $listing[$offset++]; $visited++;
                 try {
                     $nodePath = ltrim(substr((string)$node->getPath(), strlen(rtrim((string)$userFolder->getPath(), '/') . '/')), '/');
-                    if ($node instanceof Folder) { $state['queue'][] = $nodePath; continue; }
+                    if ($node instanceof Folder) {
+                        if($includeSubfolders) {
+                            $nodeId=(int)$node->getId();
+                            if($isSeen!==null&&$isSeen($nodeId)) {
+                                $processed[]=['fileId'=>$nodeId,'path'=>$nodePath,'status'=>'duplicateVisibleSkipped'];
+                            } elseif(count($state['queue'])>=self::MAX_PENDING_DIRECTORIES) {
+                                $processed[]=['fileId'=>$nodeId,'path'=>$nodePath,'status'=>'directoryQueueLimit','error'=>'directory_queue_limit'];
+                            } else {
+                                $state['queue'][] = $nodePath;
+                            }
+                        }
+                        continue;
+                    }
                     if (!$node instanceof File) { continue; }
-                    $processed[] = $this->indexFile($user, $node, $nodePath, (string)$userFolder->getPath(), $hashBytesRemaining, $hashedInBatch);
+                    if ($isSeen !== null && $isSeen((int)$node->getId())) {
+                        $processed[] = ['fileId'=>(int)$node->getId(), 'path'=>$nodePath, 'status'=>'duplicateVisibleSkipped'];
+                        continue;
+                    }
+                    $fileResult = $this->indexFile($user, $node, $nodePath, (string)$userFolder->getPath(), $hashBytesRemaining, $hashedInBatch,
+                        $explicitProfileScan,$calculateSha,$calculateExif,$heartbeat);
+                    if ($markSeen !== null && in_array($fileResult['status']??'', ['indexed','hashDeferred'], true)) { $markSeen((int)$node->getId()); }
+                    $processed[] = $fileResult;
+                } catch (ScanLeaseLost $lost) {
+                    throw $lost;
                 } catch (\Throwable) {
                     $fileId = null;
                     try { $fileId = $node instanceof File ? (int)$node->getId() : null; } catch (\Throwable) {}
@@ -64,13 +109,14 @@ final class ExternalFileInventoryService {
     }
 
     /** Return exact-byte candidates only; this method never writes APC asset mappings. */
-    public function findSha256Candidates(string $user, int $bytes, string $sha256, int $limit = 20): array {
-        if ($user === '' || !$this->settings->enabled($user, AssetReconciliationSettings::SHA256_REUSE)) {
+    public function findSha256Candidates(string $user, int $bytes, string $sha256, int $limit = 20, bool $explicitProfileScan = false,?callable $heartbeat=null): array {
+        if ($user === '' || (!$explicitProfileScan && !$this->settings->enabled($user, AssetReconciliationSettings::SHA256_REUSE))) {
             throw new \DomainException('SHA-256 file reuse is disabled');
         }
         $userFolder = $this->root->getUserFolder($user);
         $candidates = [];
         foreach ($this->index->sha256Candidates($user, $bytes, $sha256, $limit) as $candidate) {
+            if($heartbeat!==null)$heartbeat();
             try { $nodes = $userFolder->getById((int)$candidate['file_id']); }
             catch (\Throwable) { continue; }
             if (!is_array($nodes)) { $nodes = $nodes === null ? [] : [$nodes]; }
@@ -94,8 +140,37 @@ final class ExternalFileInventoryService {
         return $candidates;
     }
 
+    /** @return array{matches:list<array<string,mixed>>,truncated:bool} EXIF matches are candidate evidence only. */
+    public function findExifCandidates(string $user,array $metadata,int $limit=100,bool $explicitProfileScan=false,?callable $heartbeat=null): array {
+        if($user===''||(!$explicitProfileScan&&!$this->settings->enabled($user,AssetReconciliationSettings::EXIF_CANDIDATES)))
+            throw new \DomainException('EXIF candidate comparison is disabled');
+        $rows=$this->index->exifCandidates($user,101); $truncated=count($rows)>100; $matches=[];
+        $userFolder=$this->root->getUserFolder($user);
+        foreach(array_slice($rows,0,100) as $row) {
+            if($heartbeat!==null)$heartbeat();
+            try{$nodes=$userFolder->getById((int)$row['file_id']);$nodes=is_array($nodes)?$nodes:($nodes===null?[]:[$nodes]);}catch(\Throwable){continue;}
+            $otherMetadata=null;
+            foreach($nodes as $node) if($node instanceof File) {
+                try {
+                    if(!$node->isReadable()||(int)$node->getSize()!==(int)$row['bytes']||(int)$node->getMTime()!==(int)$row['mtime'])continue;
+                    $etag=method_exists($node,'getEtag')?(string)$node->getEtag():'';
+                    if($etag!==(string)($row['etag']??'')||self::relativePath((string)$userFolder->getPath(),(string)$node->getPath())!==(string)$row['path'])continue;
+                    if(method_exists($node,'getMetadata'))$otherMetadata=$this->exif->normalize($node->getMetadata());
+                    break;
+                }catch(\Throwable){continue;}
+            }
+            if(!is_array($otherMetadata)) continue;
+            $features=$this->exif->sharedCandidateFeatures($metadata,$otherMetadata);
+            if(count($features)<2) continue;
+            $matches[]=['file_id'=>(int)$row['file_id'],'path'=>(string)$row['path'],'features'=>$features];
+            if(count($matches)>=max(1,min(20,$limit))) { $truncated=true; break; }
+        }
+        return ['matches'=>$matches,'truncated'=>$truncated];
+    }
+
     private function indexFile(string $user, File $file, string $path, string $userRoot,
-        int &$hashBytesRemaining, bool &$hashedInBatch): array {
+        int &$hashBytesRemaining, bool &$hashedInBatch, bool $explicitProfileScan = false,
+        bool $calculateSha = true, bool $calculateExif = true, ?callable $heartbeat = null): array {
         $id = (int)$file->getId();
         $size = 0; $mtime = 0; $etag = ''; $sha = null; $hashDeferred = false;
         $file->lock(ILockingProvider::LOCK_SHARED);
@@ -104,20 +179,20 @@ final class ExternalFileInventoryService {
             $size = (int)$file->getSize(); $mtime = (int)$file->getMTime();
             $etag = method_exists($file, 'getEtag') ? (string)$file->getEtag() : '';
             $cached = $this->index->cached($user, $id);
-            $hashDeferred = $size > self::MAX_FILE_BYTES;
-            if ($size >= 0 && $size <= self::MAX_FILE_BYTES) {
+        $hashDeferred = $calculateSha && $size > self::MAX_FILE_BYTES;
+            if ($calculateSha && $size >= 0 && $size <= self::MAX_FILE_BYTES) {
                 if ($cached && (int)$cached['bytes'] === $size && (int)$cached['mtime'] === $mtime
                     && (string)($cached['etag'] ?? '') === $etag && preg_match('/^[0-9a-f]{64}$/D', (string)$cached['sha256'])) {
                     $sha = $cached['sha256'];
                 } elseif (!$hashedInBatch || $size <= $hashBytesRemaining) {
                     $bytesRead = 0;
-                    $sha = $this->hashFile($file, $bytesRead);
+                    $sha = $this->hashFile($file, $bytesRead,$heartbeat);
                     $hashBytesRemaining = max(0, $hashBytesRemaining - $bytesRead);
                     $hashedInBatch = true;
                 } else {
                     $hashDeferred = true;
                 }
-            } else {
+            } elseif ($calculateSha) {
                 $hashDeferred = true;
             }
         } finally { $file->unlock(ILockingProvider::LOCK_SHARED); }
@@ -135,7 +210,7 @@ final class ExternalFileInventoryService {
                 return ['fileId'=>$id, 'path'=>$path, 'status'=>'changedDuringScan'];
             }
             $metadata = null;
-            if ($this->settings->enabled($user, AssetReconciliationSettings::EXIF_CANDIDATES) && method_exists($file, 'getMetadata')) {
+            if (($explicitProfileScan ? $calculateExif : $this->settings->enabled($user, AssetReconciliationSettings::EXIF_CANDIDATES)) && method_exists($file, 'getMetadata')) {
                 try { $metadata = $this->exif->normalize($file->getMetadata()); }
                 catch (\Throwable) { $metadata = null; }
             }
@@ -148,12 +223,13 @@ final class ExternalFileInventoryService {
         } finally { $file->unlock(ILockingProvider::LOCK_EXCLUSIVE); }
     }
 
-    private function hashFile(File $file, int &$bytesRead): string {
+    private function hashFile(File $file, int &$bytesRead,?callable $heartbeat=null): string {
         $stream = $file->fopen('rb');
         if (!is_resource($stream)) { throw new \RuntimeException('Unable to read selected file'); }
         $hash = hash_init('sha256');
         try {
             while (!feof($stream)) {
+                if($heartbeat!==null)$heartbeat();
                 $chunk = fread($stream, 1048576);
                 if ($chunk === false || ($chunk === '' && !feof($stream))) { throw new \RuntimeException('Incomplete file read'); }
                 $bytesRead += strlen($chunk);
@@ -167,6 +243,8 @@ final class ExternalFileInventoryService {
         $prefix = rtrim($root, '/') . '/';
         return str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : ltrim($path, '/');
     }
+
+    public static function relativePathForProfile(string $root, string $path): string { return self::relativePath($root, $path); }
 
     private function decodeCursor(string $cursor, string $root): array {
         $json = base64_decode(strtr($cursor, '-_', '+/'), true);

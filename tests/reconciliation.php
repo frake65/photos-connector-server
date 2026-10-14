@@ -217,8 +217,9 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
         $hugeChildren[] = new ReconciliationFile(5000 + $i, '/home/alice/files/Huge/file-' . $i, 'x');
     }
     $userRoot->add(new ReconciliationFolder('/home/alice/files/Huge', $hugeChildren));
-    try { $scanner->scanBatch('alice', 'Huge', null, 1); throw new LogicException('oversized directory processed'); }
-    catch (LengthException) { check(true, 'RC13e: oversized direct listing is rejected before file processing'); }
+    $hugeBatch=$scanner->scanBatch('alice', 'Huge', null, 1);
+    check($hugeBatch['files'][0]['status']==='directoryTooLarge'&&$hugeBatch['complete']&&$index->cached('alice',5000)===null,
+        'RC13e: oversized direct listing is reported as skipped before file processing');
 
     $staleFile = new ReconciliationFile(1600, '/home/alice/files/Stale/photo.jpg', 'before');
     $userRoot->add(new ReconciliationFolder('/home/alice/files/Stale', [$staleFile]));
