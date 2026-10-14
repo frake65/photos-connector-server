@@ -12,8 +12,9 @@ function freshDatabase(): PDO {
     $contentMigration->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     (new OCA\ApplePhotosConnector\Migration\Version008800Date20260925000000())->changeSchema(
         new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
-    (new OCA\ApplePhotosConnector\Migration\Version009000Date20261014000000())->changeSchema(
-        new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    $reconciliationMigration = new OCA\ApplePhotosConnector\Migration\Version009000Date20261014000000();
+    $reconciliationMigration->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    $reconciliationMigration->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $schema->apply($pdo);
     $contentMigration->postSchemaChange(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     return $pdo;
@@ -26,6 +27,18 @@ function freshInstallScenarios(): void {
     check($tables === ['apc_album_memberships','apc_assets','apc_content_identities','apc_content_targets','apc_external_files','apc_import_runs','apc_inventory_idempotency','apc_nextcloud_album_map','apc_source_albums','apc_sources','apc_upload_targets','apc_uploads'], 'F2: twelve tables created from empty schema including optional reconciliation index');
     $columns = array_column($pdo->query('PRAGMA table_info(apc_assets)')->fetchAll(PDO::FETCH_ASSOC), null, 'name');
     check(isset($columns['current_upload_target_id']) && $columns['current_upload_target_id']['notnull'] === 0, 'F3: current_upload_target_id nullable');
+    $externalColumns = array_column($pdo->query('PRAGMA table_info(apc_external_files)')->fetchAll(PDO::FETCH_ASSOC), null, 'name');
+    check(isset($externalColumns['path_key'], $externalColumns['etag'], $externalColumns['sha256'])
+        && $externalColumns['sha256']['notnull'] === 0, 'F3a: external index contains path, cache validators and nullable hashes');
+    $externalIndices = $pdo->query('PRAGMA index_list(apc_external_files)')->fetchAll(PDO::FETCH_ASSOC);
+    $externalIndexColumns = [];
+    foreach ($externalIndices as $index) {
+        $externalIndexColumns[$index['name']] = array_column(
+            $pdo->query('PRAGMA index_info(' . $index['name'] . ')')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    }
+    check(($externalIndexColumns['apc_external_file_node'] ?? null) === ['user_id','file_id','path_key']
+        && ($externalIndexColumns['apc_external_file_hash'] ?? null) === ['user_id','sha256','bytes'],
+        'F3b: unique visible-path identity and exact hash lookup indexes have expected columns');
     $pdo->exec("INSERT INTO apc_assets (user_id,source_id,local_identifier,media_type,first_seen_at,last_seen_at) VALUES ('u','s','a','image','now','now'),('v','s','b','image','now','now'),('u','t','c','image','now','now'),('u','s','d','image','now','now')");
     $insert = $pdo->prepare('INSERT INTO apc_upload_targets (user_id,source_id,asset_id,filename,path,path_key,bytes,sha256,attempt) VALUES (?,?,?,?,?,?,?,?,0)');
     $target = function(string $u, string $s, int $asset, string $path) use ($insert, $pdo): int {

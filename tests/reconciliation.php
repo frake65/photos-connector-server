@@ -10,6 +10,7 @@ final class ReconciliationMemoryConfig implements OCP\IConfig {
 final class ReconciliationFile implements OCP\Files\File {
     public int $reads = 0;
     public bool $failRead = false;
+    public int $locks = 0;
     public function __construct(public int $id, public string $path, public string $data, public int $mtime = 100,
         public array $metadata = [], public bool $readable = true, public ?int $reportedSize = null) {}
     public function getId(): int { return $this->id; }
@@ -19,6 +20,8 @@ final class ReconciliationFile implements OCP\Files\File {
     public function getSize(): int { return $this->reportedSize ?? strlen($this->data); }
     public function getMTime(): int { return $this->mtime; }
     public function getEtag(): string { return hash('sha256', $this->data . ':' . $this->mtime); }
+    public function lock(int $mode): void { $this->locks++; }
+    public function unlock(int $mode): void { $this->locks--; }
     public function getMimeType(): string { return 'image/jpeg'; }
     public function getMetadata(): array { return $this->metadata; }
     public function fopen(string $mode): mixed {
@@ -36,6 +39,7 @@ final class ReconciliationFolder implements OCP\Files\Folder {
     public function getId(): int { return 0; }
     public function getDirectoryListing(): array { return $this->children; }
     public function add(object $node): void { $this->children[] = $node; }
+    public function remove(object $node): void { $this->children = array_values(array_filter($this->children, static fn(object $child): bool => $child !== $node)); }
     public function get(string $path): object {
         $wanted = rtrim($this->path, '/') . '/' . ltrim($path, '/');
         $found = $this->findPath($wanted);
@@ -43,8 +47,7 @@ final class ReconciliationFolder implements OCP\Files\Folder {
         return $found;
     }
     public function getById(int $id): array {
-        $found = $this->findId($id);
-        return $found === null ? [] : [$found];
+        return $this->findAllIds($id);
     }
     private function findPath(string $path): ?object {
         foreach ($this->children as $node) {
@@ -53,12 +56,13 @@ final class ReconciliationFolder implements OCP\Files\Folder {
         }
         return null;
     }
-    private function findId(int $id): ?object {
+    private function findAllIds(int $id): array {
+        $found = [];
         foreach ($this->children as $node) {
-            if ($node->getId() === $id) { return $node; }
-            if ($node instanceof self && ($found = $node->findId($id)) !== null) { return $found; }
+            if ($node->getId() === $id) { $found[] = $node; }
+            if ($node instanceof self) { array_push($found, ...$node->findAllIds($id)); }
         }
-        return null;
+        return $found;
     }
 }
 final class ReconciliationRoot implements OCP\Files\IRootFolder {
@@ -103,7 +107,9 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
         OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_FILE_BYTES + 1);
     $inaccessible = new ReconciliationFile(206, '/home/alice/files/Selected/no-access.jpg', 'private', 100, [], false);
     $nested = new ReconciliationFolder('/home/alice/files/Selected/nested', [$c]);
-    $selected = new ReconciliationFolder('/home/alice/files/Selected', [$a,$b,$d,$inaccessible,$tooLarge,$nested]);
+    $shareAlias = new ReconciliationFile(201, '/home/alice/files/Selected/shared-link/a.jpg', 'identical bytes', 100, $exifA);
+    $sharedLinkFolder = new ReconciliationFolder('/home/alice/files/Selected/shared-link', [$shareAlias]);
+    $selected = new ReconciliationFolder('/home/alice/files/Selected', [$a,$b,$d,$inaccessible,$tooLarge,$nested,$sharedLinkFolder]);
     $userRoot = new ReconciliationFolder('/home/alice/files', [$selected]);
     $root = new ReconciliationRoot($userRoot);
     $index = new OCA\ApplePhotosConnector\Db\ExternalFileIndexRepository($db);
@@ -137,22 +143,51 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
     catch (DomainException) { check(true, 'RC11a: SHA-256 matching is disabled by default'); }
     $scanSettings->setEnabled('alice', OCA\ApplePhotosConnector\Service\AssetReconciliationSettings::SHA256_REUSE, true);
     $shaMatches = $scanner->findSha256Candidates('alice', strlen('identical bytes'), hash('sha256', 'identical bytes'));
-    check(array_map('intval', array_column($shaMatches, 'file_id')) === [201,202], 'RC11b: exact SHA-256 matches are discoverable within the user’s index');
+    check(array_map('intval', array_column($shaMatches, 'file_id')) === [201,201,202], 'RC11b: exact SHA-256 matches are discoverable within the user’s index');
+    $index->save('bob', ['file_id'=>201, 'path_key'=>hash('sha256','Bob/photo.jpg'), 'path'=>'Bob/photo.jpg',
+        'bytes'=>strlen('identical bytes'), 'media_type'=>'image/jpeg', 'mtime'=>100, 'etag'=>$a->getEtag(),
+        'sha256'=>hash('sha256','identical bytes'), 'metadata_json'=>null, 'indexed_at'=>'now']);
+    check(count($index->sha256Candidates('bob', strlen('identical bytes'), hash('sha256','identical bytes'))) === 1
+        && count($index->sha256Candidates('alice', strlen('identical bytes'), hash('sha256','identical bytes'))) === 3,
+        'RC11e: identical file IDs and hashes remain isolated by Nextcloud user');
+    check(count($scanner->findSha256Candidates('alice', OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_FILE_BYTES + 1, hash('sha256', ''))) === 0, 'RC11d: hashDeferred rows cannot produce identity candidates');
     $exifMatches = $exif->sharedCandidateFeatures($seen[203]['exif'], $seen[204]['exif']);
     check(count($exifMatches) >= 2 && $seen[203]['sha256'] !== $seen[204]['sha256'],
         'RC11c: equal EXIF creates candidate evidence even when content hashes differ');
     check($seen[205]['sha256'] === null && $seen[205]['status'] === 'hashDeferred' && $tooLarge->reads === 0,
         'RC12: oversized files are recorded without an unbounded content read');
+    $a->path = '/home/alice/files/Selected/renamed-a.jpg';
+    $oldShaCandidates = $scanner->findSha256Candidates('alice', strlen('identical bytes'), hash('sha256', 'identical bytes'));
+    check(array_map('intval', array_column($oldShaCandidates, 'file_id')) === [201,202]
+        && !in_array('Selected/a.jpg', array_column($oldShaCandidates, 'path'), true),
+        'RC12a: a moved file is excluded while its cached path is stale');
+    $scanAfterMove = $scanner->scanBatch('alice', 'Selected', null, 100);
+    $refreshedCandidates = $scanner->findSha256Candidates('alice', strlen('identical bytes'), hash('sha256', 'identical bytes'));
+    check(array_map('intval', array_column($refreshedCandidates, 'file_id')) === [201,201,202]
+        && in_array('Selected/renamed-a.jpg', array_column($refreshedCandidates, 'path'), true)
+        && in_array('Selected/shared-link/a.jpg', array_column($refreshedCandidates, 'path'), true),
+        'RC12b: a rescan records the moved file path without collapsing shared file-ID paths');
+    $selected->remove($b);
+    check(array_map('intval', array_column($scanner->findSha256Candidates('alice', strlen('identical bytes'), hash('sha256', 'identical bytes')), 'file_id')) === [201,201],
+        'RC12c: a deleted file ID is excluded from exact-content candidates');
+    $selected->add($b);
+    check($a->locks === 0 && $b->locks === 0 && $c->locks === 0 && $d->locks === 0,
+        'RC12d: shared read locks are always released');
     $readsBefore = $a->reads + $b->reads + $c->reads + $d->reads;
     $cursor = null; $rounds = 0;
     do { $batch = $scanner->scanBatch('alice', 'Selected', $cursor, 100); $cursor = $batch['cursor']; } while ($cursor !== null && $rounds++ < 10);
     check(($a->reads + $b->reads + $c->reads + $d->reads) === $readsBefore,
         'RC13: unchanged file size and mtime reuse the cached SHA-256');
-    $a->data = 'changed content';
+    $a->data = 'changed content'; $shareAlias->data = 'changed content';
     $changed = $scanner->scanBatch('alice', 'Selected', null, 100);
     $changedA = array_values(array_filter($changed['files'], static fn(array $f): bool => $f['fileId'] === 201))[0] ?? null;
-    check($changedA !== null && $changedA['sha256'] === hash('sha256', 'changed content') && $a->reads === 2,
-        'RC13a: Nextcloud ETag invalidates same-size, same-mtime content changes');
+    check($changedA !== null && $changedA['sha256'] === hash('sha256', 'changed content') && $a->reads === 2 && $shareAlias->reads === 1,
+        'RC13a: Nextcloud ETag invalidates changed content and reuses it across aliases of the same file ID');
+    $oldContentCandidates = $scanner->findSha256Candidates('alice', strlen('identical bytes'), hash('sha256', 'identical bytes'));
+    $newContentCandidates = $scanner->findSha256Candidates('alice', strlen('changed content'), hash('sha256', 'changed content'));
+    check(array_map('intval', array_column($oldContentCandidates, 'file_id')) === [202]
+        && array_map('intval', array_column($newContentCandidates, 'file_id')) === [201,201],
+        'RC13d: changed content loses its old hash identity and gains the new hash for both visible paths');
     $bulkFiles = [];
     for ($i = 0; $i < 225; $i++) { $bulkFiles[] = new ReconciliationFile(1000 + $i, '/home/alice/files/Bulk/file-' . $i . '.jpg', 'x'); }
     $userRoot->add(new ReconciliationFolder('/home/alice/files/Bulk', $bulkFiles));
@@ -160,6 +195,17 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
     check($bulkBatch['processed'] === OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_BATCH_SIZE
         && $bulkBatch['visited'] <= 4 * OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_BATCH_SIZE
         && !$bulkBatch['complete'], 'RC13b: large inventories enforce file and node work limits per batch');
+    $budgetFiles = [
+        new ReconciliationFile(1500, '/home/alice/files/Budget/a.bin', 'a', 100, [], true, OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_HASH_BYTES_PER_BATCH + 1),
+        new ReconciliationFile(1501, '/home/alice/files/Budget/b.bin', 'b', 100, [], true, OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_HASH_BYTES_PER_BATCH + 1),
+        new ReconciliationFile(1502, '/home/alice/files/Budget/c.bin', 'c'),
+    ];
+    $userRoot->add(new ReconciliationFolder('/home/alice/files/Budget', $budgetFiles));
+    $budgetBatch = $scanner->scanBatch('alice', 'Budget', null, 10);
+    check($budgetBatch['files'][0]['status'] === 'indexed' && $budgetBatch['files'][1]['status'] === 'hashDeferred'
+        && $budgetBatch['files'][1]['sha256'] === null && $budgetBatch['files'][1]['fileId'] === 1501
+        && $budgetBatch['files'][2]['status'] === 'indexed',
+        'RC13c: batch hash budget defers excess work but continues with small files');
     try { $scanner->scanBatch('alice', '../elsewhere'); throw new LogicException('path traversal accepted'); }
     catch (InvalidArgumentException) { check(true, 'RC14: inventory roots cannot escape the authenticated user folder'); }
     try { $scanner->scanBatch('alice', 'Selected', base64_encode('{"root":"Other","folder":"Other","offset":0,"queue":[]}')); throw new LogicException('foreign cursor accepted'); }
@@ -170,8 +216,9 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
         ->execute(['alice',$source,'fixture','now','now']);
     $insert = $pdo->prepare('INSERT INTO apc_assets (user_id,source_id,local_identifier,cloud_identifier,filename,media_type,creation_date,first_seen_at,last_seen_at,nextcloud_file_id,nextcloud_path,uploaded_at,current_upload_target_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
     $mappings = [
-        ['asset-a',201,'Selected/a.jpg'], ['asset-b',201,'Selected/old-name.jpg'],
-        ['asset-missing',999,'Selected/gone.jpg'], ['asset-denied',206,'Selected/no-access.jpg'], ['asset-unreachable',998,'Selected/no-access.jpg'],
+        ['asset-a',201,'Selected/renamed-a.jpg'], ['asset-b',201,'Selected/old-name.jpg'],
+        ['asset-missing',999,'Selected/gone.jpg'], ['orphan-207162',207162,'Photos/orphan-207162.jpg'],
+        ['orphan-207163',207163,'Photos/orphan-207163.jpg'], ['asset-denied',206,'Selected/no-access.jpg'], ['asset-unreachable',998,'Selected/no-access.jpg'],
     ];
     foreach ($mappings as $i => [$local,$fileId,$path]) { $insert->execute(['alice',$source,$local,null,$local,'image','now','now','now',$fileId,$path,'now',null]); }
     $consistency = new OCA\ApplePhotosConnector\Service\AssetConsistencyService(new OCA\ApplePhotosConnector\Db\AssetMappingRepository($db), $root);
@@ -180,7 +227,10 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
         && $report['results'][0]['multipleAssetIdentities'] && $report['results'][1]['multipleAssetIdentities'],
         'RC16: mapped file IDs classify present/moved and flag multiple identities');
     $report2 = $consistency->check('alice', 10, 2);
-    check($report2['counts']['missing']===1 && $report2['counts']['unknown']===2,
+    check($report2['counts']['missing']===3 && $report2['counts']['unknown']===2,
         'RC17: missing file IDs and inaccessible files are distinguished');
+    $orphanResults = array_values(array_filter($report2['results'], static fn(array $row): bool => in_array($row['fileId'], [207162,207163], true)));
+    check(count($orphanResults) === 2 && array_reduce($orphanResults, static fn(bool $ok, array $row): bool => $ok && $row['status'] === 'missing', true),
+        'RC17a: known orphan IDs 207162 and 207163 are classified missing in synthetic fixtures');
     check($consistency->check('alice', 0)['checked']===1, 'RC18: consistency work is limited to bounded asset batches');
 }

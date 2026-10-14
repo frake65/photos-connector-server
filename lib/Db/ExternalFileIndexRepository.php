@@ -24,7 +24,7 @@ final class ExternalFileIndexRepository {
     public function sha256Candidates(string $user, int $bytes, string $sha256, int $limit = 20): array {
         if ($bytes < 0 || !preg_match('/^[0-9a-f]{64}$/D', $sha256)) { throw new \InvalidArgumentException('Invalid content identity'); }
         $qb = $this->db->getQueryBuilder();
-        $qb->select('file_id', 'path', 'bytes', 'media_type', 'mtime')->from('apc_external_files')->where(
+        $qb->select('file_id', 'path', 'bytes', 'media_type', 'mtime', 'etag')->from('apc_external_files')->where(
             $qb->expr()->eq('user_id', $qb->createNamedParameter($user)),
             $qb->expr()->eq('bytes', $qb->createNamedParameter($bytes, IQueryBuilder::PARAM_INT)),
             $qb->expr()->eq('sha256', $qb->createNamedParameter($sha256))
@@ -35,9 +35,18 @@ final class ExternalFileIndexRepository {
     }
 
     public function save(string $user, array $file): void {
-        $existing = $this->cached($user, (int)$file['file_id']);
+        $pathKey = hash('sha256', (string)$file['path']);
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('id')->from('apc_external_files')->where(
+            $qb->expr()->eq('user_id', $qb->createNamedParameter($user)),
+            $qb->expr()->eq('file_id', $qb->createNamedParameter((int)$file['file_id'], IQueryBuilder::PARAM_INT)),
+            $qb->expr()->eq('path_key', $qb->createNamedParameter($pathKey))
+        );
+        $result = $qb->executeQuery();
+        try { $existing = $result->fetch() ?: null; }
+        finally { $result->closeCursor(); }
         $values = [
-            'user_id' => $user, 'file_id' => (int)$file['file_id'], 'path' => $file['path'],
+            'user_id' => $user, 'file_id' => (int)$file['file_id'], 'path_key' => $pathKey, 'path' => $file['path'],
             'bytes' => (int)$file['bytes'], 'media_type' => $file['media_type'], 'mtime' => (int)$file['mtime'],
             'etag' => $file['etag'], 'sha256' => $file['sha256'], 'metadata_json' => $file['metadata_json'], 'indexed_at' => $file['indexed_at'],
         ];
@@ -53,12 +62,13 @@ final class ExternalFileIndexRepository {
         $qb = $this->db->getQueryBuilder();
         $qb->update('apc_external_files');
         foreach ($values as $key => $value) {
-            if ($key === 'user_id' || $key === 'file_id') { continue; }
+            if ($key === 'user_id' || $key === 'file_id' || $key === 'path_key') { continue; }
             $qb->set($key, $qb->createNamedParameter($value, $value === null ? IQueryBuilder::PARAM_NULL : (is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR)));
         }
         $qb->where(
             $qb->expr()->eq('user_id', $qb->createNamedParameter($user)),
-            $qb->expr()->eq('file_id', $qb->createNamedParameter((int)$file['file_id'], IQueryBuilder::PARAM_INT))
+            $qb->expr()->eq('file_id', $qb->createNamedParameter((int)$file['file_id'], IQueryBuilder::PARAM_INT)),
+            $qb->expr()->eq('path_key', $qb->createNamedParameter($pathKey))
         )->executeStatement();
     }
 }

@@ -6,19 +6,21 @@ use OCA\ApplePhotosConnector\Db\ExternalFileIndexRepository;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
+use OCP\Lock\ILockingProvider;
 
 /** Batched index of explicitly selected folders in one user's visible Nextcloud tree. */
 final class ExternalFileInventoryService {
     public const DEFAULT_BATCH_SIZE = 25;
     public const MAX_BATCH_SIZE = 100;
     public const MAX_FILE_BYTES = 268435456; // avoid an unbounded single-file hash workload
+    public const MAX_HASH_BYTES_PER_BATCH = 67108864;
 
     public function __construct(private IRootFolder $root, private ExternalFileIndexRepository $index,
         private ExifCandidateMetadata $exif, private AssetReconciliationSettings $settings) {}
 
     /**
      * Cursor shape: {root:string,folder:string,offset:int,queue:string[]}; opaque to callers and resumable.
-     * A null SHA indicates a file above MAX_FILE_BYTES; no content is read for it.
+     * A null SHA indicates hashing was deferred by the file-size or per-batch budget; no partial hash is stored.
      */
     public function scanBatch(string $user, string $approvedFolder, ?string $cursor = null, int $limit = self::DEFAULT_BATCH_SIZE): array {
         if ($user === '') { throw new \InvalidArgumentException('User required'); }
@@ -29,20 +31,19 @@ final class ExternalFileInventoryService {
         $limit = max(1, min(self::MAX_BATCH_SIZE, $limit));
         $state = $cursor === null ? ['root'=>$rootPath, 'folder'=>$rootPath, 'offset'=>0, 'queue'=>[]] : $this->decodeCursor($cursor, $rootPath);
         $userFolder = $this->root->getUserFolder($user);
-        $processed = []; $visited = 0;
+        $processed = []; $visited = 0; $hashBytesRemaining = self::MAX_HASH_BYTES_PER_BATCH; $hashedInBatch = false;
         while (count($processed) < $limit && $visited < $limit * 4 && $state !== null) {
             $folderPath = $state['folder'];
             $folder = $userFolder->get($folderPath);
             if (!$folder instanceof Folder) { throw new \UnexpectedValueException('Selected inventory path is not a folder'); }
             $listing = $folder->getDirectoryListing();
-            usort($listing, static fn($a, $b): int => strcmp($a->getName(), $b->getName()));
             $offset = $state['offset'];
             while ($offset < count($listing) && count($processed) < $limit && $visited < $limit * 4) {
                 $node = $listing[$offset++]; $visited++;
                 $nodePath = ltrim(substr((string)$node->getPath(), strlen(rtrim((string)$userFolder->getPath(), '/') . '/')), '/');
                 if ($node instanceof Folder) { $state['queue'][] = $nodePath; continue; }
                 if (!$node instanceof File) { continue; }
-                $processed[] = $this->indexFile($user, $node, $nodePath);
+                $processed[] = $this->indexFile($user, $node, $nodePath, $hashBytesRemaining, $hashedInBatch);
             }
             if ($offset < count($listing)) { $state['offset'] = $offset; break; }
             $state = $state['queue'] === [] ? null : ['root'=>$rootPath, 'folder'=>array_shift($state['queue']), 'offset'=>0, 'queue'=>$state['queue']];
@@ -57,37 +58,72 @@ final class ExternalFileInventoryService {
         if ($user === '' || !$this->settings->enabled($user, AssetReconciliationSettings::SHA256_REUSE)) {
             throw new \DomainException('SHA-256 file reuse is disabled');
         }
-        return $this->index->sha256Candidates($user, $bytes, $sha256, $limit);
-    }
-
-    private function indexFile(string $user, File $file, string $path): array {
-        if (!$file->isReadable()) { return ['fileId'=>(int)$file->getId(), 'path'=>$path, 'status'=>'inaccessible']; }
-        $size = (int)$file->getSize(); $mtime = (int)$file->getMTime(); $id = (int)$file->getId();
-        $etag = method_exists($file, 'getEtag') ? (string)$file->getEtag() : '';
-        $cached = $this->index->cached($user, $id);
-        $sha = null;
-        if ($size >= 0 && $size <= self::MAX_FILE_BYTES) {
-            if ($cached && (int)$cached['bytes'] === $size && (int)$cached['mtime'] === $mtime
-                && (string)($cached['etag'] ?? '') === $etag && preg_match('/^[0-9a-f]{64}$/D', (string)$cached['sha256'])) {
-                $sha = $cached['sha256'];
-            } else {
-                $sha = $this->hashFile($file);
+        $userFolder = $this->root->getUserFolder($user);
+        $candidates = [];
+        foreach ($this->index->sha256Candidates($user, $bytes, $sha256, $limit) as $candidate) {
+            try { $nodes = $userFolder->getById((int)$candidate['file_id']); }
+            catch (\Throwable) { continue; }
+            if (!is_array($nodes)) { $nodes = $nodes === null ? [] : [$nodes]; }
+            foreach ($nodes as $node) {
+                if (!$node instanceof File) { continue; }
+                try {
+                    $node->lock(ILockingProvider::LOCK_SHARED);
+                    try {
+                        if (!$node->isReadable() || (int)$node->getSize() !== (int)$candidate['bytes']
+                            || (int)$node->getMTime() !== (int)$candidate['mtime']) { continue; }
+                        $etag = method_exists($node, 'getEtag') ? (string)$node->getEtag() : '';
+                        if ($etag !== (string)($candidate['etag'] ?? '')) { continue; }
+                        $currentPath = self::relativePath((string)$userFolder->getPath(), (string)$node->getPath());
+                        if ($currentPath !== (string)$candidate['path']) { continue; }
+                        $candidates[] = $candidate;
+                        break;
+                    } finally { $node->unlock(ILockingProvider::LOCK_SHARED); }
+                } catch (\Throwable) { continue; }
             }
         }
-        $metadata = null;
-        if ($this->settings->enabled($user, AssetReconciliationSettings::EXIF_CANDIDATES) && method_exists($file, 'getMetadata')) {
-            try { $metadata = $this->exif->normalize($file->getMetadata()); }
-            catch (\Throwable) { $metadata = null; }
-        }
-        $record = ['file_id'=>$id, 'path'=>$path, 'bytes'=>$size, 'media_type'=>(string)$file->getMimeType(),
-            'mtime'=>$mtime, 'etag'=>$etag, 'sha256'=>$sha, 'metadata_json'=>$metadata === null ? null : json_encode($metadata, JSON_THROW_ON_ERROR),
-            'indexed_at'=>gmdate('Y-m-d\TH:i:s\Z')];
-        $this->index->save($user, $record);
-        return ['fileId'=>$id, 'path'=>$path, 'bytes'=>$size, 'mediaType'=>$record['media_type'], 'mtime'=>$mtime,
-            'sha256'=>$sha, 'exif'=>$metadata, 'status'=>$sha === null ? 'hashDeferred' : 'indexed'];
+        return $candidates;
     }
 
-    private function hashFile(File $file): string {
+    private function indexFile(string $user, File $file, string $path, int &$hashBytesRemaining, bool &$hashedInBatch): array {
+        try { $file->lock(ILockingProvider::LOCK_SHARED); }
+        catch (\Throwable) { return ['fileId'=>(int)$file->getId(), 'path'=>$path, 'status'=>'unknown']; }
+        try {
+            if (!$file->isReadable()) { return ['fileId'=>(int)$file->getId(), 'path'=>$path, 'status'=>'inaccessible']; }
+            $size = (int)$file->getSize(); $mtime = (int)$file->getMTime(); $id = (int)$file->getId();
+            $etag = method_exists($file, 'getEtag') ? (string)$file->getEtag() : '';
+            $cached = $this->index->cached($user, $id);
+            $sha = null;
+            $hashDeferred = $size > self::MAX_FILE_BYTES;
+            if ($size >= 0 && $size <= self::MAX_FILE_BYTES) {
+                if ($cached && (int)$cached['bytes'] === $size && (int)$cached['mtime'] === $mtime
+                    && (string)($cached['etag'] ?? '') === $etag && preg_match('/^[0-9a-f]{64}$/D', (string)$cached['sha256'])) {
+                    $sha = $cached['sha256'];
+                } elseif (!$hashedInBatch || $size <= $hashBytesRemaining) {
+                    $bytesRead = 0;
+                    $sha = $this->hashFile($file, $bytesRead);
+                    $hashBytesRemaining = max(0, $hashBytesRemaining - $bytesRead);
+                    $hashedInBatch = true;
+                } else {
+                    $hashDeferred = true;
+                }
+            } else {
+                $hashDeferred = true;
+            }
+            $metadata = null;
+            if ($this->settings->enabled($user, AssetReconciliationSettings::EXIF_CANDIDATES) && method_exists($file, 'getMetadata')) {
+                try { $metadata = $this->exif->normalize($file->getMetadata()); }
+                catch (\Throwable) { $metadata = null; }
+            }
+            $record = ['file_id'=>$id, 'path_key'=>hash('sha256', $path), 'path'=>$path, 'bytes'=>$size, 'media_type'=>(string)$file->getMimeType(),
+                'mtime'=>$mtime, 'etag'=>$etag, 'sha256'=>$sha, 'metadata_json'=>$metadata === null ? null : json_encode($metadata, JSON_THROW_ON_ERROR),
+                'indexed_at'=>gmdate('Y-m-d\TH:i:s\Z')];
+            $this->index->save($user, $record);
+            return ['fileId'=>$id, 'path'=>$path, 'bytes'=>$size, 'mediaType'=>$record['media_type'], 'mtime'=>$mtime,
+                'sha256'=>$sha, 'exif'=>$metadata, 'status'=>$hashDeferred ? 'hashDeferred' : 'indexed'];
+        } finally { $file->unlock(ILockingProvider::LOCK_SHARED); }
+    }
+
+    private function hashFile(File $file, int &$bytesRead): string {
         $stream = $file->fopen('rb');
         if (!is_resource($stream)) { throw new \RuntimeException('Unable to read selected file'); }
         $hash = hash_init('sha256');
@@ -95,10 +131,16 @@ final class ExternalFileInventoryService {
             while (!feof($stream)) {
                 $chunk = fread($stream, 1048576);
                 if ($chunk === false || ($chunk === '' && !feof($stream))) { throw new \RuntimeException('Incomplete file read'); }
+                $bytesRead += strlen($chunk);
                 hash_update($hash, $chunk);
             }
         } finally { fclose($stream); }
         return hash_final($hash);
+    }
+
+    private static function relativePath(string $root, string $path): string {
+        $prefix = rtrim($root, '/') . '/';
+        return str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : ltrim($path, '/');
     }
 
     private function decodeCursor(string $cursor, string $root): array {
