@@ -12,6 +12,7 @@ use OCP\Lock\ILockingProvider;
 final class ExternalFileInventoryService {
     public const DEFAULT_BATCH_SIZE = 25;
     public const MAX_BATCH_SIZE = 100;
+    public const MAX_DIRECTORY_CHILDREN = 5000;
     public const MAX_FILE_BYTES = 268435456; // avoid an unbounded single-file hash workload
     public const MAX_HASH_BYTES_PER_BATCH = 67108864;
 
@@ -37,13 +38,22 @@ final class ExternalFileInventoryService {
             $folder = $userFolder->get($folderPath);
             if (!$folder instanceof Folder) { throw new \UnexpectedValueException('Selected inventory path is not a folder'); }
             $listing = $folder->getDirectoryListing();
+            if (count($listing) > self::MAX_DIRECTORY_CHILDREN) {
+                throw new \LengthException('Selected folder exceeds the supported entry-count limit');
+            }
             $offset = $state['offset'];
             while ($offset < count($listing) && count($processed) < $limit && $visited < $limit * 4) {
                 $node = $listing[$offset++]; $visited++;
-                $nodePath = ltrim(substr((string)$node->getPath(), strlen(rtrim((string)$userFolder->getPath(), '/') . '/')), '/');
-                if ($node instanceof Folder) { $state['queue'][] = $nodePath; continue; }
-                if (!$node instanceof File) { continue; }
-                $processed[] = $this->indexFile($user, $node, $nodePath, $hashBytesRemaining, $hashedInBatch);
+                try {
+                    $nodePath = ltrim(substr((string)$node->getPath(), strlen(rtrim((string)$userFolder->getPath(), '/') . '/')), '/');
+                    if ($node instanceof Folder) { $state['queue'][] = $nodePath; continue; }
+                    if (!$node instanceof File) { continue; }
+                    $processed[] = $this->indexFile($user, $node, $nodePath, (string)$userFolder->getPath(), $hashBytesRemaining, $hashedInBatch);
+                } catch (\Throwable) {
+                    $fileId = null;
+                    try { $fileId = $node instanceof File ? (int)$node->getId() : null; } catch (\Throwable) {}
+                    $processed[] = ['fileId'=>$fileId, 'path'=>null, 'status'=>'failed', 'error'=>'file_index_failed'];
+                }
             }
             if ($offset < count($listing)) { $state['offset'] = $offset; break; }
             $state = $state['queue'] === [] ? null : ['root'=>$rootPath, 'folder'=>array_shift($state['queue']), 'offset'=>0, 'queue'=>$state['queue']];
@@ -84,15 +94,16 @@ final class ExternalFileInventoryService {
         return $candidates;
     }
 
-    private function indexFile(string $user, File $file, string $path, int &$hashBytesRemaining, bool &$hashedInBatch): array {
-        try { $file->lock(ILockingProvider::LOCK_SHARED); }
-        catch (\Throwable) { return ['fileId'=>(int)$file->getId(), 'path'=>$path, 'status'=>'unknown']; }
+    private function indexFile(string $user, File $file, string $path, string $userRoot,
+        int &$hashBytesRemaining, bool &$hashedInBatch): array {
+        $id = (int)$file->getId();
+        $size = 0; $mtime = 0; $etag = ''; $sha = null; $hashDeferred = false;
+        $file->lock(ILockingProvider::LOCK_SHARED);
         try {
-            if (!$file->isReadable()) { return ['fileId'=>(int)$file->getId(), 'path'=>$path, 'status'=>'inaccessible']; }
-            $size = (int)$file->getSize(); $mtime = (int)$file->getMTime(); $id = (int)$file->getId();
+            if (!$file->isReadable()) { return ['fileId'=>$id, 'path'=>$path, 'status'=>'inaccessible']; }
+            $size = (int)$file->getSize(); $mtime = (int)$file->getMTime();
             $etag = method_exists($file, 'getEtag') ? (string)$file->getEtag() : '';
             $cached = $this->index->cached($user, $id);
-            $sha = null;
             $hashDeferred = $size > self::MAX_FILE_BYTES;
             if ($size >= 0 && $size <= self::MAX_FILE_BYTES) {
                 if ($cached && (int)$cached['bytes'] === $size && (int)$cached['mtime'] === $mtime
@@ -109,6 +120,20 @@ final class ExternalFileInventoryService {
             } else {
                 $hashDeferred = true;
             }
+        } finally { $file->unlock(ILockingProvider::LOCK_SHARED); }
+
+        // Hashing happens under a shared lock. Use a short exclusive lock for the final
+        // fingerprint/path recheck and upsert, so parallel or delayed scans cannot publish
+        // an observation that became stale after hashing.
+        $file->lock(ILockingProvider::LOCK_EXCLUSIVE);
+        try {
+            if (!$file->isReadable()) { return ['fileId'=>$id, 'path'=>$path, 'status'=>'inaccessible']; }
+            $currentEtag = method_exists($file, 'getEtag') ? (string)$file->getEtag() : '';
+            $currentPath = self::relativePath($userRoot, (string)$file->getPath());
+            if ((int)$file->getSize() !== $size || (int)$file->getMTime() !== $mtime
+                || $currentEtag !== $etag || $currentPath !== $path) {
+                return ['fileId'=>$id, 'path'=>$path, 'status'=>'changedDuringScan'];
+            }
             $metadata = null;
             if ($this->settings->enabled($user, AssetReconciliationSettings::EXIF_CANDIDATES) && method_exists($file, 'getMetadata')) {
                 try { $metadata = $this->exif->normalize($file->getMetadata()); }
@@ -120,7 +145,7 @@ final class ExternalFileInventoryService {
             $this->index->save($user, $record);
             return ['fileId'=>$id, 'path'=>$path, 'bytes'=>$size, 'mediaType'=>$record['media_type'], 'mtime'=>$mtime,
                 'sha256'=>$sha, 'exif'=>$metadata, 'status'=>$hashDeferred ? 'hashDeferred' : 'indexed'];
-        } finally { $file->unlock(ILockingProvider::LOCK_SHARED); }
+        } finally { $file->unlock(ILockingProvider::LOCK_EXCLUSIVE); }
     }
 
     private function hashFile(File $file, int &$bytesRead): string {

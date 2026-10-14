@@ -60,5 +60,6 @@ require __DIR__ . '/inventory-idempotency.php';
 inventoryIdempotencyScenarios($pdo);
 require __DIR__ . '/reconciliation.php';
 reconciliationScenarios(new TestHarness\Connection($pdo), $pdo);
+externalFileIndexConcurrencyScenario();
 inventoryIdempotencyConcurrencyScenario();
 echo "All standalone SQLite tests passed.\n";

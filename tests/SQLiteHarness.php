@@ -64,7 +64,7 @@ namespace OCA\Photos\Album {
     }
 }
 namespace OCP\Lock {
-    interface ILockingProvider { public const LOCK_SHARED = 1; }
+    interface ILockingProvider { public const LOCK_SHARED = 1, LOCK_EXCLUSIVE = 2; }
 }
 namespace TestHarness {
     class Connection implements \OCP\IDBConnection {
@@ -77,6 +77,24 @@ namespace TestHarness {
         public function inTransaction(): bool { return $this->pdo->inTransaction(); }
         public function lastInsertId(string $table): string { return $this->pdo->lastInsertId(); }
         public function getQueryBuilder(): Query { return new Query($this->pdo); }
+        public function setValues(string $table, array $keys, array $values, array $preconditions = []): int {
+            $where = $keys + $preconditions;
+            $whereSql = implode(' AND ', array_map(static fn(string $column): string => $column . ' = ?', array_keys($where)));
+            $select = $this->pdo->prepare('SELECT 1 FROM ' . $table . ' WHERE ' . $whereSql . ' LIMIT 1');
+            $select->execute(array_values($where));
+            if ($select->fetchColumn() !== false) {
+                if ($values === []) { return 0; }
+                $setSql = implode(',', array_map(static fn(string $column): string => $column . ' = ?', array_keys($values)));
+                $update = $this->pdo->prepare('UPDATE ' . $table . ' SET ' . $setSql . ' WHERE ' . $whereSql);
+                $update->execute(array_merge(array_values($values), array_values($where)));
+                return 0;
+            }
+            $insertValues = $keys + $values;
+            $columns = array_keys($insertValues);
+            $insert = $this->pdo->prepare('INSERT INTO ' . $table . ' (' . implode(',', $columns) . ') VALUES (' . implode(',', array_fill(0, count($columns), '?')) . ')');
+            $insert->execute(array_values($insertValues));
+            return 1;
+        }
     }
     class Query {
         private string $operation = '';

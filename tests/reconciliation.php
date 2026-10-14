@@ -11,8 +11,10 @@ final class ReconciliationFile implements OCP\Files\File {
     public int $reads = 0;
     public bool $failRead = false;
     public int $locks = 0;
+    public ?Closure $onExclusiveLock = null;
+    private array $lockHandles = [];
     public function __construct(public int $id, public string $path, public string $data, public int $mtime = 100,
-        public array $metadata = [], public bool $readable = true, public ?int $reportedSize = null) {}
+        public array $metadata = [], public bool $readable = true, public ?int $reportedSize = null, public ?string $lockFile = null) {}
     public function getId(): int { return $this->id; }
     public function getPath(): string { return $this->path; }
     public function getName(): string { return basename($this->path); }
@@ -20,8 +22,21 @@ final class ReconciliationFile implements OCP\Files\File {
     public function getSize(): int { return $this->reportedSize ?? strlen($this->data); }
     public function getMTime(): int { return $this->mtime; }
     public function getEtag(): string { return hash('sha256', $this->data . ':' . $this->mtime); }
-    public function lock(int $mode): void { $this->locks++; }
-    public function unlock(int $mode): void { $this->locks--; }
+    public function lock(int $mode): void {
+        if ($mode === OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE && $this->onExclusiveLock !== null) { ($this->onExclusiveLock)(); }
+        if ($this->lockFile !== null) {
+            $handle = fopen($this->lockFile, 'c');
+            if ($handle === false || !flock($handle, $mode === OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE ? LOCK_EX : LOCK_SH)) {
+                throw new RuntimeException('synthetic file lock failed');
+            }
+            $this->lockHandles[] = $handle;
+        }
+        $this->locks++;
+    }
+    public function unlock(int $mode): void {
+        $this->locks--;
+        if ($this->lockFile !== null) { $handle = array_pop($this->lockHandles); if (is_resource($handle)) { flock($handle, LOCK_UN); fclose($handle); } }
+    }
     public function getMimeType(): string { return 'image/jpeg'; }
     public function getMetadata(): array { return $this->metadata; }
     public function fopen(string $mode): mixed {
@@ -123,8 +138,10 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
     $first = $scanner->scanBatch('alice', 'Selected', null, 1);
     check($first['processed'] === 1 && !$first['complete'] && is_string($first['cursor']), 'RC7: inventory emits a resumable bounded batch');
     $b->failRead = true;
-    try { $scanner->scanBatch('alice', 'Selected', $first['cursor'], 1); throw new LogicException('synthetic interruption not observed'); }
-    catch (RuntimeException $error) { check($error->getMessage()==='synthetic interrupted read', 'RC8: interrupted inventory reports failure and leaves earlier cache rows intact'); }
+    $failedBatch = $scanner->scanBatch('alice', 'Selected', $first['cursor'], 1);
+    check($failedBatch['files'][0]['status'] === 'failed' && $failedBatch['files'][0]['error'] === 'file_index_failed'
+        && $failedBatch['cursor'] !== null && $index->cached('alice', 202) === null,
+        'RC8: a failed file is isolated, has no cache hash, and the batch can resume');
     $b->failRead = false;
     $cursor = $first['cursor']; $rounds = 0; $seen = [];
     foreach ($first['files'] as $file) { $seen[$file['fileId']] = $file; }
@@ -195,6 +212,35 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
     check($bulkBatch['processed'] === OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_BATCH_SIZE
         && $bulkBatch['visited'] <= 4 * OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_BATCH_SIZE
         && !$bulkBatch['complete'], 'RC13b: large inventories enforce file and node work limits per batch');
+    $hugeChildren = [];
+    for ($i = 0; $i <= OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_DIRECTORY_CHILDREN; $i++) {
+        $hugeChildren[] = new ReconciliationFile(5000 + $i, '/home/alice/files/Huge/file-' . $i, 'x');
+    }
+    $userRoot->add(new ReconciliationFolder('/home/alice/files/Huge', $hugeChildren));
+    try { $scanner->scanBatch('alice', 'Huge', null, 1); throw new LogicException('oversized directory processed'); }
+    catch (LengthException) { check(true, 'RC13e: oversized direct listing is rejected before file processing'); }
+
+    $staleFile = new ReconciliationFile(1600, '/home/alice/files/Stale/photo.jpg', 'before');
+    $userRoot->add(new ReconciliationFolder('/home/alice/files/Stale', [$staleFile]));
+    $staleFile->onExclusiveLock = static function () use ($staleFile): void { $staleFile->data = 'after'; };
+    $staleBatch = $scanner->scanBatch('alice', 'Stale', null, 1);
+    check($staleBatch['files'][0]['status'] === 'changedDuringScan' && $index->cached('alice', 1600) === null,
+        'RC13f: stale file observations are discarded after the exclusive-lock fingerprint recheck');
+    $staleFile->onExclusiveLock = null;
+    $freshBatch = $scanner->scanBatch('alice', 'Stale', null, 1);
+    check($freshBatch['files'][0]['status'] === 'indexed'
+        && $freshBatch['files'][0]['sha256'] === hash('sha256', 'after'),
+        'RC13g: retry indexes the current content after a stale observation');
+    $pdo->exec("CREATE TRIGGER synthetic_index_failure BEFORE INSERT ON apc_external_files WHEN NEW.file_id = 1601 BEGIN SELECT RAISE(ABORT, 'synthetic index failure'); END");
+    $failedWrite = new ReconciliationFile(1601, '/home/alice/files/WriteErrors/failed.jpg', 'must not match');
+    $successfulWrite = new ReconciliationFile(1602, '/home/alice/files/WriteErrors/success.jpg', 'subsequent file');
+    $userRoot->add(new ReconciliationFolder('/home/alice/files/WriteErrors', [$failedWrite, $successfulWrite]));
+    $writeBatch = $scanner->scanBatch('alice', 'WriteErrors', null, 2);
+    $pdo->exec('DROP TRIGGER synthetic_index_failure');
+    check($writeBatch['files'][0]['status'] === 'failed' && $writeBatch['files'][1]['status'] === 'indexed'
+        && $index->cached('alice', 1601) === null
+        && count($scanner->findSha256Candidates('alice', strlen('must not match'), hash('sha256', 'must not match'))) === 0,
+        'RC13h: a database write failure is isolated and cannot expose its unpersisted hash');
     $budgetFiles = [
         new ReconciliationFile(1500, '/home/alice/files/Budget/a.bin', 'a', 100, [], true, OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_HASH_BYTES_PER_BATCH + 1),
         new ReconciliationFile(1501, '/home/alice/files/Budget/b.bin', 'b', 100, [], true, OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_HASH_BYTES_PER_BATCH + 1),
@@ -235,4 +281,60 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
     check(count($orphanResults) === 2 && array_reduce($orphanResults, static fn(bool $ok, array $row): bool => $ok && $row['status'] === 'missing', true),
         'RC17a: known orphan IDs 207162 and 207163 are classified missing in synthetic fixtures');
     check($consistency->check('alice', 0)['checked']===1, 'RC18: consistency work is limited to bounded asset batches');
+}
+
+function externalFileIndexConcurrencyScenario(): void {
+    if (!function_exists('pcntl_fork')) { check(true, 'RC19: concurrent index test skipped (pcntl unavailable)'); return; }
+    $directory = sys_get_temp_dir() . '/apc-reconcile-' . bin2hex(random_bytes(6));
+    mkdir($directory, 0700);
+    $databasePath = $directory . '/index.sqlite';
+    $pdo = new PDO('sqlite:' . $databasePath);
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec('PRAGMA journal_mode=WAL');
+    $pdo->exec('CREATE TABLE apc_external_files (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, file_id INTEGER NOT NULL, path_key TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, media_type TEXT NOT NULL, mtime INTEGER NOT NULL, etag TEXT NULL, sha256 TEXT NULL, metadata_json TEXT NULL, indexed_at TEXT NOT NULL, UNIQUE(user_id,file_id,path_key))');
+    $pdo = null;
+    $barrier = $directory . '/start';
+    $children = [];
+    for ($worker = 0; $worker < 2; $worker++) {
+        $pid = pcntl_fork();
+        if ($pid === -1) { throw new RuntimeException('Unable to fork reconciliation worker'); }
+        if ($pid === 0) {
+            while (!file_exists($barrier)) { usleep(1000); }
+            try {
+                $childPdo = new PDO('sqlite:' . $databasePath);
+                $childPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+                $childPdo->exec('PRAGMA busy_timeout=5000');
+                $file = new ReconciliationFile(1700, '/home/alice/files/Concurrent/photo.jpg', 'same bytes', 100,
+                    [], true, null, $directory . '/shared-file.lock');
+                $folder = new ReconciliationFolder('/home/alice/files', [new ReconciliationFolder('/home/alice/files/Concurrent', [$file])]);
+                $root = new ReconciliationRoot($folder);
+                $settings = new OCA\ApplePhotosConnector\Service\AssetReconciliationSettings(new ReconciliationMemoryConfig());
+                $settings->setEnabled('alice', OCA\ApplePhotosConnector\Service\AssetReconciliationSettings::EXTERNAL_INVENTORY, true);
+                $scanner = new OCA\ApplePhotosConnector\Service\ExternalFileInventoryService($root,
+                    new OCA\ApplePhotosConnector\Db\ExternalFileIndexRepository(new TestHarness\Connection($childPdo)),
+                    new OCA\ApplePhotosConnector\Service\ExifCandidateMetadata(), $settings);
+                $result = $scanner->scanBatch('alice', 'Concurrent', null, 1);
+                file_put_contents($directory . '/result-' . $worker, json_encode($result['files'][0], JSON_THROW_ON_ERROR));
+                exit(0);
+            } catch (Throwable $error) {
+                file_put_contents($directory . '/result-' . $worker, 'ERROR:' . get_class($error));
+                exit(1);
+            }
+        }
+        $children[] = $pid;
+    }
+    touch($barrier);
+    $statuses = [];
+    foreach ($children as $pid) { pcntl_waitpid($pid, $status); $statuses[] = pcntl_wifexited($status) && pcntl_wexitstatus($status) === 0; }
+    $results = [json_decode((string)file_get_contents($directory . '/result-0'), true),
+        json_decode((string)file_get_contents($directory . '/result-1'), true)];
+    $check = new PDO('sqlite:' . $databasePath);
+    $count = $check->prepare('SELECT COUNT(*) FROM apc_external_files WHERE user_id = ? AND file_id = ? AND path_key = ?');
+    $count->execute(['alice', 1700, hash('sha256', 'Concurrent/photo.jpg')]);
+    check($statuses === [true, true] && array_reduce($results, static fn(bool $ok, mixed $row): bool => $ok
+        && is_array($row) && $row['status'] === 'indexed' && $row['sha256'] === hash('sha256', 'same bytes'), true)
+        && (int)$count->fetchColumn() === 1,
+        'RC19: concurrent scans upsert one user/file/path row without duplicate or persistent conflict');
+    foreach (glob($directory . '/*') ?: [] as $path) { unlink($path); }
+    rmdir($directory);
 }

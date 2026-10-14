@@ -36,39 +36,14 @@ final class ExternalFileIndexRepository {
 
     public function save(string $user, array $file): void {
         $pathKey = hash('sha256', (string)$file['path']);
-        $qb = $this->db->getQueryBuilder();
-        $qb->select('id')->from('apc_external_files')->where(
-            $qb->expr()->eq('user_id', $qb->createNamedParameter($user)),
-            $qb->expr()->eq('file_id', $qb->createNamedParameter((int)$file['file_id'], IQueryBuilder::PARAM_INT)),
-            $qb->expr()->eq('path_key', $qb->createNamedParameter($pathKey))
-        );
-        $result = $qb->executeQuery();
-        try { $existing = $result->fetch() ?: null; }
-        finally { $result->closeCursor(); }
+        $keys = ['user_id' => $user, 'file_id' => (int)$file['file_id'], 'path_key' => $pathKey];
         $values = [
-            'user_id' => $user, 'file_id' => (int)$file['file_id'], 'path_key' => $pathKey, 'path' => $file['path'],
+            'path' => $file['path'],
             'bytes' => (int)$file['bytes'], 'media_type' => $file['media_type'], 'mtime' => (int)$file['mtime'],
             'etag' => $file['etag'], 'sha256' => $file['sha256'], 'metadata_json' => $file['metadata_json'], 'indexed_at' => $file['indexed_at'],
         ];
-        if ($existing === null) {
-            $qb = $this->db->getQueryBuilder();
-            $params = [];
-            foreach ($values as $key => $value) {
-                $params[$key] = $qb->createNamedParameter($value, $value === null ? IQueryBuilder::PARAM_NULL : (is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR));
-            }
-            $qb->insert('apc_external_files')->values($params)->executeStatement();
-            return;
-        }
-        $qb = $this->db->getQueryBuilder();
-        $qb->update('apc_external_files');
-        foreach ($values as $key => $value) {
-            if ($key === 'user_id' || $key === 'file_id' || $key === 'path_key') { continue; }
-            $qb->set($key, $qb->createNamedParameter($value, $value === null ? IQueryBuilder::PARAM_NULL : (is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR)));
-        }
-        $qb->where(
-            $qb->expr()->eq('user_id', $qb->createNamedParameter($user)),
-            $qb->expr()->eq('file_id', $qb->createNamedParameter((int)$file['file_id'], IQueryBuilder::PARAM_INT)),
-            $qb->expr()->eq('path_key', $qb->createNamedParameter($pathKey))
-        )->executeStatement();
+        // Nextcloud implements this upsert for the configured database platform.
+        // The file lock and live fingerprint check in the service prevent stale observations from winning.
+        $this->db->setValues('apc_external_files', $keys, $values);
     }
 }
