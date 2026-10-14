@@ -3,6 +3,7 @@ declare(strict_types=1);
 // Minimal OCP compatibility surface for standalone SQLite tests, NOT a Nextcloud runtime.
 namespace OCP {
     interface IDBConnection {}
+    interface IConfig { public function getUserValue(string $user, string $app, string $key, string $default = ''): string; public function setUserValue(string $user, string $app, string $key, string $value): void; }
     interface IRequest {
         public function getHeader(string $name): string;
         public function getParam(string $name): mixed;
@@ -44,6 +45,9 @@ namespace OCP\Migration {
 namespace OCP\Files {
     interface IRootFolder {}
     interface File {}
+    interface Folder {}
+    class NotFoundException extends \RuntimeException {}
+    class NotPermittedException extends \RuntimeException {}
 }
 namespace OCA\Photos\Album {
     class AlbumInfo {
@@ -88,10 +92,13 @@ namespace TestHarness {
         public function set(string $key, string $value): self { $this->values[$key] = $value; return $this; }
         public function where(string ...$where): self { $this->where = $where; return $this; }
         public function orderBy(string $column, string $direction = 'ASC'): self { $this->order = " ORDER BY $column $direction"; return $this; }
+        public function setMaxResults(int $limit): self { $this->order .= ' LIMIT ' . max(1, $limit); return $this; }
+        public function andWhere(string ...$where): self { array_push($this->where, ...$where); return $this; }
         public function expr(): self { return $this; }
         public function orX(string ...$where): string { return '(' . implode(' OR ', $where) . ')'; }
         public function eq(string $key, string $parameter): string { return "$key = $parameter"; }
         public function isNotNull(string $key): string { return "$key IS NOT NULL"; }
+        public function gt(string $key, string $parameter): string { return "$key > $parameter"; }
         // Match Nextcloud's IExpressionBuilder: column comparisons use eq('a.id', 'm.asset_id'); there is no col().
         public function innerJoin(string $fromAlias,string $joinTable,string $alias,string $condition): self { $this->joins[]="INNER JOIN $joinTable $alias ON $condition"; return $this; }
         public function createNamedParameter(mixed $value, mixed $type = null): string {
@@ -132,6 +139,7 @@ namespace TestHarness {
         private array $columns = [], $indices = [];
         public function __construct(private string $name) {}
         public function hasColumn(string $name): bool { return isset($this->columns[$name]); }
+        public function hasIndex(string $name): bool { foreach ($this->indices as $index) { if ($index[1] === $name) { return true; } } return false; }
         public function addColumn(string $name, string $type, array $options): void {
             $this->columns[$name] = !empty($options['autoincrement']) ? 'INTEGER PRIMARY KEY AUTOINCREMENT'
                 : (in_array($type, ['bigint', 'boolean'], true) ? 'INTEGER' : 'TEXT') . (!empty($options['notnull']) ? ' NOT NULL' : '')
