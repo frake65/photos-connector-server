@@ -24,10 +24,17 @@ final class AssetConsistencyService {
             try {
                 $nodes = $folder->getById((int)$row['nextcloud_file_id']);
                 if (!is_array($nodes)) { $nodes = $nodes === null ? [] : [$nodes]; }
-                $file = null;
+                $storedPath = ltrim((string)($row['nextcloud_path'] ?? ''), '/');
+                $file = null; $fallbackFile = null;
                 foreach ($nodes as $node) {
-                    if ($node instanceof File && $node->isReadable()) { $file = $node; break; }
+                    if (!$node instanceof File || !$node->isReadable()) { continue; }
+                    $fallbackFile ??= $node;
+                    if ($storedPath !== '' && self::relativePath((string)$folder->getPath(), (string)$node->getPath()) === $storedPath) {
+                        $file = $node;
+                        break;
+                    }
                 }
+                $file ??= $fallbackFile;
                 if ($nodes === []) {
                     $storedPath = ltrim((string)($row['nextcloud_path'] ?? ''), '/');
                     if ($storedPath === '') {

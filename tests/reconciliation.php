@@ -217,16 +217,18 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
     $insert = $pdo->prepare('INSERT INTO apc_assets (user_id,source_id,local_identifier,cloud_identifier,filename,media_type,creation_date,first_seen_at,last_seen_at,nextcloud_file_id,nextcloud_path,uploaded_at,current_upload_target_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
     $mappings = [
         ['asset-a',201,'Selected/renamed-a.jpg'], ['asset-b',201,'Selected/old-name.jpg'],
+        ['asset-shared-alias',201,'Selected/shared-link/a.jpg'],
         ['asset-missing',999,'Selected/gone.jpg'], ['orphan-207162',207162,'Photos/orphan-207162.jpg'],
         ['orphan-207163',207163,'Photos/orphan-207163.jpg'], ['asset-denied',206,'Selected/no-access.jpg'], ['asset-unreachable',998,'Selected/no-access.jpg'],
     ];
     foreach ($mappings as $i => [$local,$fileId,$path]) { $insert->execute(['alice',$source,$local,null,$local,'image','now','now','now',$fileId,$path,'now',null]); }
     $consistency = new OCA\ApplePhotosConnector\Service\AssetConsistencyService(new OCA\ApplePhotosConnector\Db\AssetMappingRepository($db), $root);
-    $report = $consistency->check('alice', 2);
-    check($report['checked']===2 && $report['counts']['present']===1 && $report['counts']['moved']===1
-        && $report['results'][0]['multipleAssetIdentities'] && $report['results'][1]['multipleAssetIdentities'],
-        'RC16: mapped file IDs classify present/moved and flag multiple identities');
-    $report2 = $consistency->check('alice', 10, 2);
+    $report = $consistency->check('alice', 3);
+    check($report['checked']===3 && $report['counts']['present']===2 && $report['counts']['moved']===1
+        && $report['results'][0]['multipleAssetIdentities'] && $report['results'][1]['multipleAssetIdentities']
+        && $report['results'][2]['status'] === 'present',
+        'RC16: consistency prefers the stored readable path among shared aliases and flags multiple identities');
+    $report2 = $consistency->check('alice', 10, 3);
     check($report2['counts']['missing']===3 && $report2['counts']['unknown']===2,
         'RC17: missing file IDs and inaccessible files are distinguished');
     $orphanResults = array_values(array_filter($report2['results'], static fn(array $row): bool => in_array($row['fileId'], [207162,207163], true)));
