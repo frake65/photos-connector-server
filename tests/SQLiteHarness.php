@@ -212,9 +212,13 @@ namespace TestHarness {
         public function __construct(private string $name) {}
         public function hasColumn(string $name): bool { return isset($this->columns[$name]); }
         public function addColumn(string $name, string $type, array $options): void {
+            $default = '';
+            if (array_key_exists('default', $options)) {
+                $value = $options['default'];
+                $default = ' DEFAULT ' . (is_int($value) || is_float($value) || is_bool($value) ? (string)(int)$value : "'" . str_replace("'", "''", (string)$value) . "'");
+            }
             $this->columns[$name] = !empty($options['autoincrement']) ? 'INTEGER PRIMARY KEY AUTOINCREMENT'
-                : (in_array($type, ['bigint', 'boolean'], true) ? 'INTEGER' : 'TEXT') . (!empty($options['notnull']) ? ' NOT NULL' : '')
-                    . (array_key_exists('default', $options) ? ' DEFAULT ' . (int)$options['default'] : '');
+                : (in_array($type, ['bigint', 'boolean'], true) ? 'INTEGER' : 'TEXT') . (!empty($options['notnull']) ? ' NOT NULL' : '') . $default;
         }
         public function setPrimaryKey(array $columns): void {}
         public function addUniqueIndex(array $columns, string $name): void { $this->indices[] = [$columns, $name, true]; }

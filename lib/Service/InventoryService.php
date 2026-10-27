@@ -13,7 +13,7 @@ class InventoryService {
         private UploadedFileLocator $files,
     ) {}
 
-    public function ingest(string $user, mixed $source, mixed $assets): array {
+    public function ingest(string $user, mixed $source, mixed $assets,bool $includeExternalLinks=false): array {
         if ($user === '') { throw new \InvalidArgumentException('Authenticated user required'); }
         $seen = is_array($assets) && array_is_list($assets) ? count($assets) : 0;
         $run = ImportRun::start($user, $this->validator->sourceId($source), $seen);
@@ -24,7 +24,7 @@ class InventoryService {
                 throw new \InvalidArgumentException('source object and assets array required');
             }
             [$source, $assets] = $this->validator->validate($source, $assets);
-            return $this->process($user, $source, $assets, $run);
+            return $this->process($user, $source, $assets, $run,$includeExternalLinks);
         } catch (\Throwable $error) {
             $errorCode = $error instanceof \InvalidArgumentException ? 'validation_error'
                 : ($error instanceof \OCP\DB\Exception ? 'database_error' : 'processing_error');
@@ -39,7 +39,7 @@ class InventoryService {
     }
 
     /** Inventory v2 is atomic: reservation, run, tickets, and replay response commit together. */
-    public function ingestIdempotent(string $user, mixed $source, mixed $assets, string $key): array {
+    public function ingestIdempotent(string $user, mixed $source, mixed $assets, string $key,bool $includeExternalLinks=false): array {
         if ($user === '') { throw new \InvalidArgumentException('Authenticated user required'); }
         if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iD', $key)) {
             throw new \InvalidArgumentException('Idempotency-Key must be a UUID');
@@ -48,13 +48,15 @@ class InventoryService {
         [$normalizedSource, $normalizedAssets] = $this->validator->validate($source, $assets);
         $key = strtolower($key);
         $sourceId = $normalizedSource['source_id'];
+        $request = ['source' => $normalizedSource, 'assets' => $normalizedAssets];
+        if($includeExternalLinks)$request['reconciliationMode']='skipExactMatches';
         $fingerprint = hash('sha256', json_encode(
-            ['source' => $normalizedSource, 'assets' => $normalizedAssets],
+            $request,
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
         ));
 
         try {
-            return $this->repository->transaction(function () use ($user, $key, $sourceId, $fingerprint, $normalizedSource, $normalizedAssets): array {
+            return $this->repository->transaction(function () use ($user, $key, $sourceId, $fingerprint, $normalizedSource, $normalizedAssets,$includeExternalLinks): array {
                 $existing = $this->repository->inventoryIdempotency($user, $key);
                 if ($existing !== null) { return $this->replayResult($existing, $sourceId, $fingerprint); }
 
@@ -64,7 +66,7 @@ class InventoryService {
                 $this->repository->insertInventoryIdempotency($user, $key, $sourceId, $fingerprint, $now);
                 $run = ImportRun::start($user, $sourceId, count($normalizedAssets));
                 $this->repository->insertRun($run);
-                $result = $this->processWithinTransaction($user, $normalizedSource, $normalizedAssets, $run);
+                $result = $this->processWithinTransaction($user, $normalizedSource, $normalizedAssets, $run,$includeExternalLinks);
                 $this->repository->completeInventoryIdempotency($user, $key,
                     json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
                 return $result;
@@ -94,11 +96,11 @@ class InventoryService {
         return $result;
     }
 
-    private function process(string $user, array $source, array $assets, ImportRun $run): array {
-        return $this->repository->transaction(fn () => $this->processWithinTransaction($user, $source, $assets, $run));
+    private function process(string $user, array $source, array $assets, ImportRun $run,bool $includeExternalLinks=false): array {
+        return $this->repository->transaction(fn () => $this->processWithinTransaction($user, $source, $assets, $run,$includeExternalLinks));
     }
 
-    private function processWithinTransaction(string $user, array $source, array $assets, ImportRun $run): array {
+    private function processWithinTransaction(string $user, array $source, array $assets, ImportRun $run,bool $includeExternalLinks=false): array {
             $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
             $sourceId = $source['source_id'];
             // A write precedes the asset read: concurrent inventories serialize on this source row.
@@ -154,6 +156,10 @@ class InventoryService {
                     $upload = $tickets[$id];
                 }
                 $response[] = ['cloudIdentifier' => $asset['cloud_identifier'], 'state' => $uploaded ? 'known' : 'new', 'upload' => $upload];
+                if($includeExternalLinks){$external=$this->repository->externalLink($user,$sourceId,(int)$row['id']);
+                    if($external!==null)$response[count($response)-1]['externalLink']=[
+                        'state'=>(string)$external['state'],'folderId'=>(int)$external['folder_id'],
+                        'fileId'=>(int)$external['file_id'],'etag'=>(string)$external['etag']];}
             }
             $counts = array_count_values(array_column($response, 'state'));
             $summary = ['seen' => count($response), 'new' => $counts['new'] ?? 0, 'known' => $counts['known'] ?? 0];

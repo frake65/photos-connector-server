@@ -161,6 +161,23 @@ class InventoryRepository {
         return null;
     }
 
+    /** Separate reconciliation evidence; never maps an asset to an upload target. */
+    public function externalLink(string $user,string $source,int $assetId): ?array {
+        $q=$this->db->getQueryBuilder();$q->select('folder_id','file_id','bytes','sha256','etag','state','updated_at')
+            ->from('apc_external_asset_links')->where($q->expr()->eq('user_id',$q->createNamedParameter($user)),
+                $q->expr()->eq('source_id',$q->createNamedParameter($source)),
+                $q->expr()->eq('asset_id',$q->createNamedParameter($assetId,IQueryBuilder::PARAM_INT)));
+        $r=$q->executeQuery();try{return $r->fetch()?:null;}finally{$r->closeCursor();}
+    }
+
+    public function replaceExternalLink(string $user,string $source,int $assetId,string $now): void {
+        $q=$this->db->getQueryBuilder();$q->update('apc_external_asset_links')->set('state',$q->createNamedParameter('replaced'))
+            ->set('updated_at',$q->createNamedParameter($now))->where($q->expr()->eq('user_id',$q->createNamedParameter($user)),
+                $q->expr()->eq('source_id',$q->createNamedParameter($source)),
+                $q->expr()->eq('asset_id',$q->createNamedParameter($assetId,IQueryBuilder::PARAM_INT)),
+                $q->expr()->eq('state',$q->createNamedParameter('active')))->executeStatement();
+    }
+
     public function target(string $user, string $source, int $assetId, int $targetId): array {
         foreach ($this->getTargetsForAsset($user, $source, $assetId) as $target) {
             if ((int)$target['id'] === $targetId) { return $target; }

@@ -213,6 +213,11 @@ function retargetRaceScenario(): void {
         (new OCA\ApplePhotosConnector\Migration\Version008000Date20260910000000())->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
         $contentMigration = new OCA\ApplePhotosConnector\Migration\Version008600Date20260918000000(new TestHarness\Connection($pdo));
         $contentMigration->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
+        (new OCA\ApplePhotosConnector\Migration\Version008800Date20260925000000())->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
+        (new OCA\ApplePhotosConnector\Migration\Version009200Date20261016000000())->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
+        (new OCA\ApplePhotosConnector\Migration\Version009300Date20261027000000())->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
+        (new OCA\ApplePhotosConnector\Migration\Version009400Date20261027000000())->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
+        (new OCA\ApplePhotosConnector\Migration\Version009500Date20261027000000())->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
         $schema->apply($pdo);
         $contentMigration->postSchemaChange(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
         $f=new RetargetFixture($pdo);$f->missing();$runs=[$f->scan(),$f->scan()];

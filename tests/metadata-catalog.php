@@ -81,11 +81,17 @@ function metadataCatalogScenarios(TestHarness\Connection $db,PDO $pdo): void {
     $application=new OCA\ApplePhotosConnector\AppInfo\Application();
     $application->boot($bootContext);$application->boot($bootContext);
     $recoveryClass=OCA\ApplePhotosConnector\BackgroundJob\MetadataCatalogRecoveryJob::class;
+    $reconciliationRecovery=OCA\ApplePhotosConnector\BackgroundJob\ReconciliationRecoveryJob::class;
     $registeredRecovery=array_values(array_filter($jobList->jobs,static fn(array $job):bool=>$job[0]===$recoveryClass));
+    $registeredReconciliationRecovery=array_values(array_filter($jobList->jobs,static fn(array $job):bool=>$job[0]===$reconciliationRecovery));
     $appInfo=file_get_contents(dirname(__DIR__).'/appinfo/info.xml');
     check(count($registeredRecovery)===1&&$registeredRecovery[0]===[$recoveryClass,null]
+        &&count($registeredReconciliationRecovery)===1&&$registeredReconciliationRecovery[0]===[$reconciliationRecovery,null]
         &&str_contains($appInfo,'<job>OCA\\ApplePhotosConnector\\BackgroundJob\\MetadataCatalogRecoveryJob</job>')
         &&str_contains($appInfo,'<job>OCA\\ApplePhotosConnector\\BackgroundJob\\MetadataCatalogWorkerJob</job>')
+        &&str_contains($appInfo,'<job>OCA\\ApplePhotosConnector\\BackgroundJob\\ReconciliationRecoveryJob</job>')
+        &&str_contains($appInfo,'<job>OCA\\ApplePhotosConnector\\BackgroundJob\\ReconciliationScanWorkerJob</job>')
+        &&str_contains($appInfo,'<job>OCA\\ApplePhotosConnector\\BackgroundJob\\ReconciliationDeletionWorkerJob</job>')
         &&!is_file(dirname(__DIR__).'/appinfo/app.php'),
         'MC0: recovery and worker jobs use supported registration without appinfo/app.php');
     $jobList=new MetadataCatalogTestJobList();

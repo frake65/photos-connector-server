@@ -8,6 +8,7 @@ use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
 use OCP\BackgroundJob\IJobList;
 use OCA\ApplePhotosConnector\BackgroundJob\MetadataCatalogRecoveryJob;
+use OCA\ApplePhotosConnector\BackgroundJob\ReconciliationRecoveryJob;
 
 class Application extends App implements IBootstrap {
     public const APP_ID = 'apple_photos_connector';
@@ -23,6 +24,9 @@ class Application extends App implements IBootstrap {
         $jobList = $context->getAppContainer()->get(IJobList::class);
         if (!$jobList->has(MetadataCatalogRecoveryJob::class, null)) {
             $jobList->add(MetadataCatalogRecoveryJob::class);
+        }
+        if (!$jobList->has(ReconciliationRecoveryJob::class, null)) {
+            $jobList->add(ReconciliationRecoveryJob::class);
         }
     }
 }

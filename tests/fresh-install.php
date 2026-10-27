@@ -16,6 +16,10 @@ function freshDatabase(): PDO {
         new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     (new OCA\ApplePhotosConnector\Migration\Version009300Date20261027000000())->changeSchema(
         new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    (new OCA\ApplePhotosConnector\Migration\Version009400Date20261027000000())->changeSchema(
+        new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    (new OCA\ApplePhotosConnector\Migration\Version009500Date20261027000000())->changeSchema(
+        new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $schema->apply($pdo);
     $contentMigration->postSchemaChange(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     return $pdo;
@@ -23,9 +27,15 @@ function freshDatabase(): PDO {
 
 function freshInstallScenarios(): void {
     $pdo = freshDatabase();
-    check(count(glob(__DIR__ . '/../lib/Migration/*.php')) === 5, 'F1: base schema plus additive content, idempotent inventory, metadata-catalog and lease-fencing migrations');
+    check(count(glob(__DIR__ . '/../lib/Migration/*.php')) === 7, 'F1: base schema and six additive migrations');
     $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'apc_%' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
-    check($tables === ['apc_album_memberships','apc_assets','apc_catalog_jobs','apc_catalog_seen','apc_content_identities','apc_content_targets','apc_import_runs','apc_inventory_idempotency','apc_metadata_catalog','apc_nextcloud_album_map','apc_source_albums','apc_sources','apc_upload_targets','apc_uploads'], 'F2: additive metadata catalog tables are present on a fresh install');
+    check($tables === ['apc_album_memberships','apc_assets','apc_catalog_jobs','apc_catalog_seen','apc_content_identities','apc_content_targets','apc_external_asset_links','apc_import_runs','apc_inventory_idempotency','apc_metadata_catalog','apc_nextcloud_album_map','apc_recon_deletions','apc_recon_fingerprints','apc_recon_requests','apc_recon_scan_jobs','apc_reconciliation_folders','apc_reconciliation_users','apc_source_albums','apc_sources','apc_upload_targets','apc_uploads'], 'F2: additive catalog, fingerprint, folder, deletion, and external-link tables are present on a fresh install');
+    $fpColumns=array_column($pdo->query('PRAGMA table_info(apc_recon_fingerprints)')->fetchAll(PDO::FETCH_ASSOC),null,'name');
+    check(isset($fpColumns['sha256'],$fpColumns['bytes'],$fpColumns['etag'],$fpColumns['scan_id']),
+        'F2b: fingerprints persist exact SHA-256, byte count, file identity, and scan ownership');
+    $scanColumns=array_column($pdo->query('PRAGMA table_info(apc_recon_scan_jobs)')->fetchAll(PDO::FETCH_ASSOC),null,'name');
+    check(isset($scanColumns['lease_generation'],$scanColumns['account_generation'],$scanColumns['folder_generation']),
+        'F2c: fingerprint job schema carries lease and deletion fences');
     $catalogJobColumns=array_column($pdo->query('PRAGMA table_info(apc_catalog_jobs)')->fetchAll(PDO::FETCH_ASSOC),null,'name');
     check(isset($catalogJobColumns['lease_generation'])&&(int)$catalogJobColumns['lease_generation']['dflt_value']===0,
         'F2a: additive lease-fencing column exists and defaults existing rows to generation zero');

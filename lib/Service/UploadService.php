@@ -48,6 +48,7 @@ class UploadService {
                         ]);
                     }
                     $this->repository->updateOwned('apc_uploads', $user, 'upload_id', $uploadId, ['status' => 'uploaded']);
+                    $this->repository->replaceExternalLink($user,$sourceId,(int)$asset['id'],ImportRun::now());
                     $this->repository->contentIdentities()->recordConfirmedTarget(
                         $user, $sourceId, (int)$asset['id'], $target, $fileId, ImportRun::now()
                     );

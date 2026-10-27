@@ -61,6 +61,10 @@ function inventoryIdempotencyConcurrencyScenario(): void {
     $content->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $idempotent = new OCA\ApplePhotosConnector\Migration\Version008800Date20260925000000();
     $idempotent->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    (new OCA\ApplePhotosConnector\Migration\Version009200Date20261016000000())->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    (new OCA\ApplePhotosConnector\Migration\Version009300Date20261027000000())->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    (new OCA\ApplePhotosConnector\Migration\Version009400Date20261027000000())->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    (new OCA\ApplePhotosConnector\Migration\Version009500Date20261027000000())->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $schema->apply($pdo);
     $content->postSchemaChange(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $pdo = null;
@@ -87,7 +91,7 @@ function inventoryIdempotencyConcurrencyScenario(): void {
                 file_put_contents($directory . '/result-' . $index, json_encode($result, JSON_THROW_ON_ERROR));
                 exit(0);
             } catch (Throwable $error) {
-                file_put_contents($directory . '/result-' . $index, 'ERROR:' . get_class($error));
+                file_put_contents($directory . '/result-' . $index, 'ERROR:' . get_class($error) . ':' . $error->getMessage());
                 exit(1);
             }
         }

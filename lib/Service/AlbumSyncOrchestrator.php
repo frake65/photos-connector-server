@@ -100,7 +100,8 @@ final class AlbumSyncOrchestrator {
                 $aq->expr()->eq('user_id', $aq->createNamedParameter($userId)),
             );
             $asset = $this->stage('album.sync.asset.resolve', $context + ['apc_album_id' => $sourceAlbumId, 'apc_asset_id' => $assetId], fn () => $aq->executeQuery()->fetch());
-            if (!$asset || $asset['nextcloud_file_id'] === null || !$asset['nextcloud_path']) {
+            if (!$asset || (($asset['nextcloud_file_id'] === null || !$asset['nextcloud_path'])
+                && !$this->hasActiveExternalLink($userId,$sourceId,$assetId))) {
                 $out['memberships_skipped_not_imported']++;
                 $this->debug('album.sync.asset.resolve.result apc_asset_id='.$assetId.' imported=no');
                 continue;
@@ -130,21 +131,31 @@ final class AlbumSyncOrchestrator {
         $context = ['apc_album_id' => $albumId];
         $assets = $this->stage('album.sync.selection.memberships.lookup', $context, function () use ($albumId, $userId): array {
             $q = $this->db->getQueryBuilder();
-            $q->select('a.local_identifier', 'a.cloud_identifier', 'a.nextcloud_file_id', 'a.nextcloud_path')
+            $q->select('a.id', 'a.source_id', 'a.local_identifier', 'a.cloud_identifier', 'a.nextcloud_file_id', 'a.nextcloud_path')
                 ->from('apc_album_memberships', 'm')
                 // Nextcloud's IExpressionBuilder has no col(); eq accepts a column expression on both sides.
                 ->innerJoin('m', 'apc_assets', 'a', $q->expr()->eq('a.id', 'm.asset_id'))
                 ->where(
                     $q->expr()->eq('m.album_id', $q->createNamedParameter($albumId)),
                     $q->expr()->eq('m.user_id', $q->createNamedParameter($userId)),
-                    $q->expr()->isNotNull('a.nextcloud_file_id'),
                 );
             return $q->executeQuery()->fetchAll();
         });
         foreach ($assets as $asset) {
-            if ($asset['nextcloud_path'] && self::selectedAssetMatches($asset, $selected)) return true;
+            if (self::selectedAssetMatches($asset, $selected)
+                && (($asset['nextcloud_path'] && $asset['nextcloud_file_id'] !== null)
+                    || $this->hasActiveExternalLink($userId,(string)($asset['source_id']??''),(int)($asset['id']??0)))) return true;
         }
         return false;
+    }
+
+    private function hasActiveExternalLink(string $userId,string $sourceId,int $assetId):bool {
+        $q=$this->db->getQueryBuilder();$q->select('id')->from('apc_external_asset_links')->where(
+            $q->expr()->eq('user_id',$q->createNamedParameter($userId)),
+            $q->expr()->eq('source_id',$q->createNamedParameter($sourceId)),
+            $q->expr()->eq('asset_id',$q->createNamedParameter($assetId)),
+            $q->expr()->eq('state',$q->createNamedParameter('active')))->setMaxResults(1);
+        $r=$q->executeQuery();try{return $r->fetchOne()!==false;}finally{$r->closeCursor();}
     }
 
     private function stage(string $stage, array $context, callable $operation): mixed {

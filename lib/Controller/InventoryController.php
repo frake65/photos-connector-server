@@ -32,8 +32,10 @@ class InventoryController extends Controller {
         }
         $source = $this->request->getParam('source');
         $assets = $this->request->getParam('assets');
+        $mode=$this->request->getParam('reconciliationMode');
+        if($mode!==null&&$mode!=='skipExactMatches')return new JSONResponse(['error'=>'Invalid reconciliation mode'],400);
         try {
-            return new JSONResponse($this->service->ingest($user->getUID(), $source, $assets));
+            return new JSONResponse($this->service->ingest($user->getUID(), $source, $assets,$mode==='skipExactMatches'));
         } catch (ImportRunFailure $failure) {
             $error = $failure->getPrevious();
             if ($error instanceof \InvalidArgumentException) {
@@ -61,9 +63,11 @@ class InventoryController extends Controller {
             return new JSONResponse(['error' => 'Content-Type application/json required'], 415);
         }
         try {
+            $mode=$this->request->getParam('reconciliationMode');
+            if($mode!==null&&$mode!=='skipExactMatches')return new JSONResponse(['error'=>'Invalid reconciliation mode'],400);
             $result = $this->service->ingestIdempotent(
                 $user->getUID(), $this->request->getParam('source'), $this->request->getParam('assets'),
-                $this->request->getHeader('Idempotency-Key')
+                $this->request->getHeader('Idempotency-Key'),$mode==='skipExactMatches'
             );
             return new JSONResponse($result);
         } catch (\InvalidArgumentException $error) {
