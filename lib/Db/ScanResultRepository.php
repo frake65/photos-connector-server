@@ -31,7 +31,7 @@ final class ScanResultRepository {
 
     public function count(string $user,string $scanId,string $category): int {
         $qb=$this->db->getQueryBuilder();
-        $qb->select('COUNT(*) AS result_count')->from('apc_scan_results')->where(
+        $qb->select($qb->func()->count('id', 'result_count'))->from('apc_scan_results')->where(
             $qb->expr()->eq('user_id',$qb->createNamedParameter($user)),
             $qb->expr()->eq('scan_id',$qb->createNamedParameter($scanId)),
             $qb->expr()->eq('category',$qb->createNamedParameter($category))

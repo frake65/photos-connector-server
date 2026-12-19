@@ -7,6 +7,7 @@ This directory contains an isolated, local-only test environment for the Apple P
 - Nextcloud: `nextcloud:35.0.1-apache`; the official image's current Nextcloud 35 Dockerfile uses PHP 8.5 with `pdo_pgsql` and the PHP EXIF extension. The app declares PHP 8.2 as its minimum.
 - PostgreSQL: `postgres:16.10-alpine3.21`.
 - Test HTTP is published only on `127.0.0.1:18835` by default. PostgreSQL has no host port. Both services share a Docker `internal` network, which blocks their direct external network access.
+- On a host where Docker does not publish the configured loopback port, the API test URL can be overridden with `APC_IT_TEST_URL`; `APC_IT_HOST_HEADER` can provide a trusted HTTP host name while connecting to the web container's address on the same internal network. Keep the network internal when using this fallback.
 - The test project and its resources have fixed, distinct names: containers `apc-nc35-it-*`, volumes `apc_nc35_it_pgdata`, `apc_nc35_it_html`, and `apc_nc35_it_data`, and project `apc-nc35-integration`.
 - The application package is built into a marked directory below the system temporary directory. The package build does not use the repository's `.build/` directory.
 - Default passwords are synthetic test-only values. They may be overridden with `APC_IT_DB_PASSWORD`, `APC_IT_ADMIN_PASSWORD`, `APC_IT_OWNER_PASSWORD`, and `APC_IT_SECOND_PASSWORD`. Never set these to production credentials.
@@ -16,7 +17,7 @@ The Nextcloud tag is pinned to 35.0.1 and PostgreSQL to 16.10. For a formal test
 ## Requirements
 
 - Docker Engine with Docker Compose v2 and permission to use the Docker daemon.
-- Python 3 (standard library only), PHP CLI 8.2 or newer for local regression tests, and a POSIX shell.
+- Python 3 (standard library only) and a POSIX shell. The smoke command runs PHP regression and syntax checks inside the Nextcloud test container; an initial package build still uses the host PHP CLI through `check-package.sh`.
 - Enough disk space for Nextcloud/PostgreSQL plus 11,100 small synthetic performance fixtures. `large-file` uploads one sparse-generated 256 MiB + 1 byte file to the isolated Nextcloud volume.
 - For resource results, leave Docker Desktop/container metrics enabled. The performance script samples the web container's peak memory and CPU once per second; this does not substitute for PHP's job-history peak-memory metric.
 
@@ -32,9 +33,9 @@ tests/integration/run.sh performance
 tests/integration/run.sh large-file
 ```
 
-`up` builds and stages the release-shaped app package, starts the fresh database and Nextcloud 35, enables the Connector, runs any pending app migrations, prints migration status, sets Nextcloud to cron mode, and prints the actual server, PHP, and PostgreSQL versions. The package is mounted only into this test instance. The first start provisions Nextcloud using synthetic local credentials.
+`up` builds and stages the release-shaped app package, starts the fresh database and Nextcloud 35, enables the Connector (which applies pending app migrations), sets Nextcloud to cron mode, and prints the actual server, PHP, and PostgreSQL versions. The package is mounted only into this test instance. The first start provisions Nextcloud using synthetic local credentials.
 
-`smoke` reruns the standalone SQLite suite and PHP syntax checks, re-enables the app on the installed instance, checks the PostgreSQL tables/indexes/nullability, creates synthetic users, and makes real HTTP/WebDAV requests. It covers profile CRUD, invalid folder/method/list input, authenticated and unauthenticated requests, user isolation, exact byte matches, same-size different content, cache invalidation, deletion and rename, worker execution, cancellation, resume, and expired-lease recovery. Two isolated PHP service processes race on one scan ID to exercise PostgreSQL lease compare-and-set. Two more PHP processes concurrently call the production external-index repository's `IDBConnection::setValues()` method for the same unique user/file/path key; the test checks that one row remains and both writes succeed. A queued scan and the timed recovery job are then executed through Nextcloud's actual `occ` worker/execute commands.
+`smoke` reruns the standalone SQLite suite and PHP syntax checks inside the Nextcloud test container, re-enables the app on the installed instance, checks the PostgreSQL tables/indexes/nullability, creates synthetic users, and makes real HTTP/WebDAV requests. It covers profile CRUD, invalid folder/method/list input, authenticated and unauthenticated requests, user isolation, exact byte matches, same-size different content, cache invalidation, deletion and rename, metadata catalog scope/migration, parallel duplicate catalog starts, nested-folder metadata enumeration, unsupported MIME filtering, worker execution, cancellation, resume, and expired-lease recovery. Two isolated PHP service processes race on one scan ID to exercise PostgreSQL lease compare-and-set. Two more PHP processes concurrently call the production external-index repository's `IDBConnection::setValues()` method for the same unique user/file/path key; the test checks that one row remains and both writes succeed. A queued scan and the timed recovery job are then executed through Nextcloud's actual `occ` worker/execute commands.
 
 `performance` uploads and scans flat directories of 100, 1,000, 4,999, and 5,001 entries. It records upload time, scan time, counters, completion/incomplete state, sampled web-container peak memory, and sampled CPU. The 5,001-entry scan must finish as incomplete with a skipped directory; it must never claim a complete inventory.
 

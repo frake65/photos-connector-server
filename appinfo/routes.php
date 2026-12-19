@@ -19,4 +19,6 @@ return ['routes' => [
     ['name' => 'reconciliation#cancelScan', 'url' => '/api/v1/reconciliation/scans/{scanId}/cancel', 'verb' => 'POST'],
     ['name' => 'reconciliation#resumeScan', 'url' => '/api/v1/reconciliation/scans/{scanId}/resume', 'verb' => 'POST'],
     ['name' => 'reconciliation#scanResults', 'url' => '/api/v1/reconciliation/scans/{scanId}/results', 'verb' => 'GET'],
+    ['name' => 'metadataCatalog#start', 'url' => '/api/v1/catalog/scans', 'verb' => 'POST'],
+    ['name' => 'metadataCatalog#status', 'url' => '/api/v1/catalog/scans/{scanId}', 'verb' => 'GET'],
 ]];

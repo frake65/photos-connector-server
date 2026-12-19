@@ -56,11 +56,9 @@ final class ExternalFileInventoryService {
                 $state=$queue===[]?null:['root'=>$rootPath,'folder'=>array_shift($queue),'offset'=>0,'queue'=>$queue];
                 continue;
             }
-            if($markSeen!==null) {
-                $markSeen($currentFolderId);
-            }
             if (count($listing) > self::MAX_DIRECTORY_CHILDREN) {
                 $processed[]=['path'=>$folderPath,'status'=>'directoryTooLarge','error'=>'directory_entry_limit'];
+                if($markSeen!==null&&$folderPath!==$rootPath)$markSeen($currentFolderId);
                 $state=$queue===[]?null:['root'=>$rootPath,'folder'=>array_shift($queue),'offset'=>0,'queue'=>$queue];
                 continue;
             }
@@ -101,6 +99,7 @@ final class ExternalFileInventoryService {
                 }
             }
             if ($offset < count($listing)) { $state['offset'] = $offset; break; }
+            if($markSeen!==null&&$folderPath!==$rootPath)$markSeen($currentFolderId);
             $state = $state['queue'] === [] ? null : ['root'=>$rootPath, 'folder'=>array_shift($state['queue']), 'offset'=>0, 'queue'=>$state['queue']];
         }
         $next = $state === null ? null : $this->encodeCursor($state);

@@ -10,12 +10,12 @@ docker compose --project-name "$PROJECT" -f "$COMPOSE_FILE" exec -T db \
     psql -v ON_ERROR_STOP=1 -U nextcloud -d nextcloud <<'SQL'
 DO $$
 DECLARE
-    expected text[] := ARRAY['oc_apc_scan_profiles','oc_apc_scan_jobs','oc_apc_scan_results','oc_apc_scan_seen','oc_apc_external_files'];
-    table_name text;
+    expected text[] := ARRAY['oc_apc_scan_profiles','oc_apc_scan_jobs','oc_apc_scan_results','oc_apc_scan_seen','oc_apc_external_files','oc_apc_metadata_catalog','oc_apc_catalog_seen','oc_apc_catalog_jobs'];
+    expected_table text;
 BEGIN
-    FOREACH table_name IN ARRAY expected LOOP
-        IF to_regclass(table_name) IS NULL THEN
-            RAISE EXCEPTION 'Missing Connector table: %', table_name;
+    FOREACH expected_table IN ARRAY expected LOOP
+        IF to_regclass(expected_table) IS NULL THEN
+            RAISE EXCEPTION 'Missing Connector table: %', expected_table;
         END IF;
     END LOOP;
     IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename='oc_apc_external_files' AND indexdef ILIKE '%UNIQUE%user_id, file_id, path_key%') THEN
@@ -29,6 +29,15 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename='oc_apc_scan_results' AND indexdef ILIKE '%UNIQUE%scan_id, category, group_key%') THEN
         RAISE EXCEPTION 'Scan result unique index is missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename='oc_apc_metadata_catalog' AND indexdef ILIKE '%UNIQUE%user_id, scope_folder_id, file_id%') THEN
+        RAISE EXCEPTION 'Metadata catalog scope/file unique index is missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename='oc_apc_catalog_jobs' AND indexdef ILIKE '%UNIQUE%user_id, folder_id, active_key%') THEN
+        RAISE EXCEPTION 'Metadata catalog active-scope unique index is missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename='oc_apc_catalog_jobs' AND indexdef ILIKE '%state, lease_until%') THEN
+        RAISE EXCEPTION 'Metadata catalog lease index is missing';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='oc_apc_scan_seen'::regclass
                    AND contype='p' AND pg_get_constraintdef(oid) ILIKE '%scan_id, user_id, file_id%') THEN
@@ -54,6 +63,6 @@ END $$;
 
 SELECT tablename,indexname,indexdef
 FROM pg_indexes
-WHERE tablename IN ('oc_apc_scan_profiles','oc_apc_scan_jobs','oc_apc_scan_results','oc_apc_scan_seen','oc_apc_external_files')
+WHERE tablename IN ('oc_apc_scan_profiles','oc_apc_scan_jobs','oc_apc_scan_results','oc_apc_scan_seen','oc_apc_external_files','oc_apc_metadata_catalog','oc_apc_catalog_seen','oc_apc_catalog_jobs')
 ORDER BY tablename,indexname;
 SQL

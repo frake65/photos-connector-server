@@ -41,6 +41,10 @@ services:
       - data:/var/www/html/data
       - ${APC_IT_APP_DIR:?Run tests/integration/run.sh up first}:/var/www/html/custom_apps/apple_photos_connector
       - ./:/opt/apc-it:ro
+      - ../../appinfo:/opt/apc-source/appinfo:ro
+      - ../../lib:/opt/apc-source/lib:ro
+      - ../../tests:/opt/apc-source/tests:ro
+      - ../../tools:/opt/apc-source/tools:ro
     ports:
       - "127.0.0.1:${APC_IT_HTTP_PORT:-18835}:80"
     networks: [isolated]

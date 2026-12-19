@@ -16,6 +16,7 @@ function freshDatabase(): PDO {
     $reconciliationMigration->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $reconciliationMigration->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     (new OCA\ApplePhotosConnector\Migration\Version009100Date20261015000000())->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    (new OCA\ApplePhotosConnector\Migration\Version009200Date20261016000000())->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $schema->apply($pdo);
     $contentMigration->postSchemaChange(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     return $pdo;
@@ -23,9 +24,9 @@ function freshDatabase(): PDO {
 
 function freshInstallScenarios(): void {
     $pdo = freshDatabase();
-    check(count(glob(__DIR__ . '/../lib/Migration/*.php')) === 5, 'F1: base schema plus additive content, idempotent inventory, reconciliation and scan-management migrations');
+    check(count(glob(__DIR__ . '/../lib/Migration/*.php')) === 6, 'F1: base schema plus additive content, inventory, reconciliation, scan-management and metadata-catalog migrations');
     $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'apc_%' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
-    check($tables === ['apc_album_memberships','apc_assets','apc_content_identities','apc_content_targets','apc_external_files','apc_import_runs','apc_inventory_idempotency','apc_nextcloud_album_map','apc_scan_jobs','apc_scan_profiles','apc_scan_results','apc_scan_seen','apc_source_albums','apc_sources','apc_upload_targets','apc_uploads'], 'F2: additive schema includes scan profiles, jobs, results and de-duplication state');
+    check($tables === ['apc_album_memberships','apc_assets','apc_catalog_jobs','apc_catalog_seen','apc_content_identities','apc_content_targets','apc_external_files','apc_import_runs','apc_inventory_idempotency','apc_metadata_catalog','apc_nextcloud_album_map','apc_scan_jobs','apc_scan_profiles','apc_scan_results','apc_scan_seen','apc_source_albums','apc_sources','apc_upload_targets','apc_uploads'], 'F2: additive schema includes scan profiles, jobs, results and metadata-catalog state');
     $columns = array_column($pdo->query('PRAGMA table_info(apc_assets)')->fetchAll(PDO::FETCH_ASSOC), null, 'name');
     check(isset($columns['current_upload_target_id']) && $columns['current_upload_target_id']['notnull'] === 0, 'F3: current_upload_target_id nullable');
     $externalColumns = array_column($pdo->query('PRAGMA table_info(apc_external_files)')->fetchAll(PDO::FETCH_ASSOC), null, 'name');

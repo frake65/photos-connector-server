@@ -24,7 +24,7 @@ final class AssetMappingRepository {
 
     public function hasMultipleAssetIdentities(string $user, int $fileId): bool {
         $qb = $this->db->getQueryBuilder();
-        $qb->select('COUNT(*) AS mapping_count')->from('apc_assets')->where(
+        $qb->select($qb->func()->count('id', 'mapping_count'))->from('apc_assets')->where(
             $qb->expr()->eq('user_id', $qb->createNamedParameter($user)),
             $qb->expr()->eq('nextcloud_file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT))
         );

@@ -24,6 +24,7 @@ from pathlib import Path
 PROJECT = "apc-nc35-integration"
 COMPOSE = Path(__file__).with_name("compose.yaml")
 WORKER_CLASS = "OCA\\ApplePhotosConnector\\BackgroundJob\\ScanWorkerJob"
+CATALOG_WORKER_CLASS = "OCA\\ApplePhotosConnector\\BackgroundJob\\MetadataCatalogWorkerJob"
 OC_NS = "{http://owncloud.org/ns}"
 
 
@@ -31,7 +32,7 @@ def ensure_user(user: str, password: str) -> None:
     env = os.environ.copy()
     env["OC_PASS"] = password
     base = ["docker", "compose", "--project-name", PROJECT, "-f", str(COMPOSE),
-            "exec", "-T", "-u", "www-data", "web", "php", "occ"]
+            "exec", "-T", "-e", "OC_PASS", "-u", "www-data", "web", "php", "occ"]
     info = subprocess.run(base + ["user:info", user], stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL, check=False)
     if info.returncode != 0:
@@ -43,14 +44,18 @@ class Client:
     def __init__(self, base: str, user: str, password: str):
         self.base = base.rstrip("/")
         self.user = user
+        self.host_header = os.environ.get("APC_IT_HOST_HEADER")
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         self.auth = "Basic " + token
         self.api = self.base + "/apps/apple_photos_connector/api/v1/reconciliation"
         self.dav_root = self.base + "/remote.php/dav/files/" + urllib.parse.quote(user, safe="")
 
     def request(self, url: str, method: str = "GET", body: bytes | None = None,
-                content_type: str | None = None, extra: dict[str, str] | None = None):
-        headers = {"Authorization": self.auth}
+                content_type: str | None = None, extra: dict[str, str] | None = None,
+                authenticated: bool = True):
+        headers = {"Authorization": self.auth} if authenticated else {}
+        if self.host_header:
+            headers["Host"] = self.host_header
         if content_type:
             headers["Content-Type"] = content_type
         if extra:
@@ -70,6 +75,17 @@ class Client:
             data = json.loads(raw) if raw else {}
         except json.JSONDecodeError:
             raise AssertionError(f"API {method} {path} returned non-JSON HTTP {status}")
+        return status, data
+
+    def catalog_call(self, path: str, method: str = "GET", payload=None):
+        body = None if payload is None else json.dumps(payload).encode()
+        url = self.base + "/apps/apple_photos_connector/api/v1/catalog" + path
+        status, raw, _ = self.request(url, method, body,
+                                      "application/json" if body is not None else None)
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            raise AssertionError(f"Catalog API {method} {path} returned non-JSON HTTP {status}")
         return status, data
 
     def dav(self, path: str, method: str, body: bytes = b"", extra=None):
@@ -106,16 +122,16 @@ def check(condition: bool, message: str) -> None:
     print("PASS: " + message, flush=True)
 
 
-def worker_once() -> None:
+def worker_once(job_class: str = WORKER_CLASS) -> None:
     command = ["docker", "compose", "--project-name", PROJECT, "-f", str(COMPOSE),
                "exec", "-T", "-u", "www-data", "web", "php", "occ",
-               "background-job:worker", "--once", WORKER_CLASS]
+               "background-job:worker", "--once", job_class]
     subprocess.run(command, check=True, timeout=90, stdout=subprocess.DEVNULL)
 
 
 def worker_concurrently(scan_id: str) -> None:
     command = ["docker", "compose", "--project-name", PROJECT, "-f", str(COMPOSE),
-               "exec", "-T", "-u", "www-data", "web", "php", "/opt/apc-it/process-scan.php"]
+               "exec", "-T", "-e", "APC_IT_SCAN_ID", "-u", "www-data", "web", "php", "/opt/apc-it/process-scan.php"]
     processes = []
     for _ in range(2):
         env = os.environ.copy()
@@ -135,7 +151,7 @@ def postgres_scalar(query: str) -> str:
 
 def concurrent_index_upsert() -> None:
     command = ["docker", "compose", "--project-name", PROJECT, "-f", str(COMPOSE),
-               "exec", "-T", "-u", "www-data", "web", "php", "/opt/apc-it/upsert-index.php"]
+               "exec", "-T", "-e", "APC_IT_UPSERT_VARIANT", "-u", "www-data", "web", "php", "/opt/apc-it/upsert-index.php"]
     processes = []
     for variant in ("a", "b"):
         env = os.environ.copy()
@@ -205,20 +221,28 @@ def smoke(args) -> None:
     owner.make_dir(root + "/SameNameA")
     owner.make_dir(root + "/SameNameB")
     owner.make_dir(root + "/Move")
-    owner.put(root + "/Exact/a.bin", b"same synthetic content\x00\x01")
-    owner.put(root + "/Exact/b.bin", b"same synthetic content\x00\x01")
-    owner.put(root + "/Exact/delete-a.bin", b"delete fixture content")
-    owner.put(root + "/Exact/delete-b.bin", b"delete fixture content")
-    owner.put(root + "/Exact/different-a.bin", b"AAAA")
-    owner.put(root + "/Exact/different-b.bin", b"BBBB")
+    owner.make_dir(root + "/Catalog")
+    owner.make_dir(root + "/Catalog/Nested")
+    run_nonce = uuid.uuid4().bytes
+    pair_content = b"same synthetic content\x00" + run_nonce
+    changed_pair_content = b"same synthetic content\x01" + run_nonce
+    owner.put(root + "/Exact/a.bin", pair_content)
+    owner.put(root + "/Exact/b.bin", pair_content)
+    owner.put(root + "/Exact/delete-a.bin", b"delete fixture content" + run_nonce)
+    owner.put(root + "/Exact/delete-b.bin", b"delete fixture content" + run_nonce)
+    owner.put(root + "/Exact/different-a.bin", b"AAAA" + run_nonce)
+    owner.put(root + "/Exact/different-b.bin", b"BBBB" + run_nonce)
     owner.put(root + "/SameNameA/same.bin", b"name collision A")
     owner.put(root + "/SameNameB/same.bin", b"name collision B")
     owner.put(root + "/Cancel/one.bin", b"cancel and resume fixture")
     owner.put(root + "/Move/old.bin", b"move fixture content")
+    owner.put(root + "/Catalog/Nested/synthetic.jpg", b"synthetic catalog metadata only")
+    owner.put(root + "/Catalog/ignored.txt", b"synthetic unsupported metadata fixture")
     root_id = owner.folder_id(root)
     exact_id = owner.folder_id(root + "/Exact")
     cancel_id = owner.folder_id(root + "/Cancel")
     move_id = owner.folder_id(root + "/Move")
+    catalog_id = owner.folder_id(root + "/Catalog")
 
     status, listing = owner.api_call("/profiles")
     check(status == 200 and isinstance(listing.get("profiles"), list), "profile list uses HTTP API")
@@ -227,9 +251,14 @@ def smoke(args) -> None:
     status, _ = owner.api_call("/profiles", "POST", {
         "name": "bad method", "folderIds": [exact_id], "includeSubfolders": True, "methods": ["bogus"]})
     check(status == 400, "invalid profile method is rejected")
-    status, _ = owner.api_call("/profiles", "POST", {
+    status, before_bad_folder = owner.api_call("/profiles")
+    check(status == 200, "profile list is readable before unavailable-folder validation")
+    status, bad_folder = owner.api_call("/profiles", "POST", {
         "name": "bad folder", "folderIds": [999999999], "includeSubfolders": True, "methods": ["sha256"]})
-    check(status == 403, "inaccessible folder ID is rejected")
+    after_status, after_bad_folder = owner.api_call("/profiles")
+    check(status == 403 and bad_folder.get("error", {}).get("code") == "folder_unavailable"
+          and after_status == 200 and before_bad_folder.get("profiles") == after_bad_folder.get("profiles"),
+          "unavailable folder ID returns 403 without creating a profile")
     status, _ = owner.api_call("/profiles", "POST", {
         "name": "bad body", "folderIds": "not-a-list", "includeSubfolders": True, "methods": ["sha256"]})
     check(status == 400, "non-list folder IDs are rejected")
@@ -239,9 +268,31 @@ def smoke(args) -> None:
     check(status == 200, "second test user has a separate profile collection")
     status, _ = second.api_call("/scans/11111111-1111-4111-8111-111111111111")
     check(status == 404, "second user cannot read another user's scan")
-    status, _ = owner.request(owner.api + "/profiles")
+    status, _, _ = owner.request(owner.api + "/profiles", authenticated=False)
     check(status == 401, "request without Basic authentication is rejected")
     concurrent_index_upsert()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        starts = list(pool.map(lambda _: owner.catalog_call("/scans", "POST", {"folderId": catalog_id}), range(2)))
+    catalog_ids = [result.get("scan", {}).get("scanId") for status, result in starts if status == 202]
+    check(len(catalog_ids) == 2 and catalog_ids[0] == catalog_ids[1],
+          "parallel duplicate catalog starts return the same user/folder job")
+    catalog_scan_id = catalog_ids[0]
+    for _ in range(20):
+        worker_once(CATALOG_WORKER_CLASS)
+        catalog_status, catalog_result = owner.catalog_call(f"/scans/{catalog_scan_id}")
+        if catalog_result.get("scan", {}).get("state") in ("completed", "failed"):
+            break
+    catalog_scan = catalog_result.get("scan", {})
+    check(catalog_status == 200 and catalog_scan.get("state") == "completed"
+          and catalog_scan.get("counters", {}).get("filesCatalogued") == 1
+          and catalog_scan.get("counters", {}).get("unsupported") == 1,
+          "Nextcloud background worker catalogs nested supported media and skips unsupported MIME")
+    catalog_rows = postgres_scalar("SELECT count(*) FROM oc_apc_metadata_catalog WHERE user_id='apc_owner' "
+                                   "AND scope_folder_id=" + str(catalog_id) + " AND last_scan_id='" + catalog_scan_id + "'")
+    check(catalog_rows == "1", "PostgreSQL contains exactly one metadata-only catalog row for the scan")
+    foreign_catalog_status, _ = second.catalog_call(f"/scans/{catalog_scan_id}")
+    check(foreign_catalog_status == 404, "second test user cannot read another user's catalog scan")
 
     profile_id = profile(owner, "exact-match-smoke", exact_id)
     status, updated = owner.api_call(f"/profiles/{profile_id}", "PUT", {
@@ -264,7 +315,7 @@ def smoke(args) -> None:
     check(status == 404, "second user cannot read another user's result groups")
 
     # Same-size content change invalidates the previous byte-identity group.
-    owner.put(root + "/Exact/b.bin", b"same synthetic content\x00\x02")
+    owner.put(root + "/Exact/b.bin", changed_pair_content)
     changed_scan_id, changed_scan = run_scan(owner, profile_id)
     status, changed_results = owner.api_call(f"/scans/{changed_scan_id}/results?category=exact")
     check(status == 200 and changed_scan["state"] == "completed" and len(changed_results["items"]) == 1,
@@ -317,8 +368,11 @@ def smoke(args) -> None:
     postgres_scalar("UPDATE oc_apc_scan_jobs SET state='running', lease_until='2000-01-01T00:00:00Z', "
                     "started_at='2000-01-01T00:00:00Z' WHERE scan_id='" + recovery_scan_id + "'")
     recover_expired_jobs()
-    worker_once()
-    status, recovered = owner.api_call(f"/scans/{recovery_scan_id}")
+    for _ in range(50):
+        worker_once()
+        status, recovered = owner.api_call(f"/scans/{recovery_scan_id}")
+        if recovered.get("scan", {}).get("state") in ("completed", "failed", "cancelled"):
+            break
     check(status == 200 and recovered["scan"]["state"] == "completed"
           and recovered["scan"]["counters"]["filesIndexed"] == 1,
           "expired lease is requeued by recovery and completed by the Nextcloud worker")
@@ -433,7 +487,9 @@ def put_large_file(client: Client, path: str, size: int) -> None:
     with tempfile.TemporaryFile() as source:
         source.truncate(size)
         source.seek(0)
-        connection.putrequest("PUT", destination)
+        connection.putrequest("PUT", destination, skip_host=bool(client.host_header))
+        if client.host_header:
+            connection.putheader("Host", client.host_header)
         connection.putheader("Authorization", client.auth)
         connection.putheader("Content-Type", "application/octet-stream")
         connection.putheader("Content-Length", str(size))
@@ -478,9 +534,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("smoke", "performance", "large-file"), required=True)
     parser.add_argument("--url", required=True)
-    parser.add_argument("--owner-password", required=True)
-    parser.add_argument("--second-password", required=True)
+    parser.add_argument("--owner-password", default=os.environ.get("APC_IT_OWNER_PASSWORD"))
+    parser.add_argument("--second-password", default=os.environ.get("APC_IT_SECOND_PASSWORD"))
     args = parser.parse_args()
+    if not args.owner_password or not args.second_password:
+        parser.error("set APC_IT_OWNER_PASSWORD and APC_IT_SECOND_PASSWORD, or pass test-only password options")
     if args.mode == "smoke":
         smoke(args)
     elif args.mode == "performance":

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 final class ScanProfileTestFolder implements OCP\Files\Folder {
+    public bool $throwsOnMissingId=false;
     public function __construct(public int $id,public string $path,public array $children=[]){}
     public function getId(): int{return $this->id;}
     public function getName(): string{return basename($this->path);}
@@ -9,7 +10,7 @@ final class ScanProfileTestFolder implements OCP\Files\Folder {
     public function isReadable(): bool{return true;}
     public function getDirectoryListing(): array{return $this->children;}
     public function get(string $path): object{$wanted=rtrim($this->path,'/').'/'.ltrim($path,'/');foreach($this->children as $child){if($child->getPath()===$wanted)return $child;if($child instanceof self){try{return $child->get(substr($wanted,strlen(rtrim($child->path,'/').'/')));}catch(RuntimeException){}}}throw new OCP\Files\NotFoundException('not found');}
-    public function getById(int $id): array{$found=[];if($this->id===$id)$found[]=$this;foreach($this->children as $child){if(method_exists($child,'getId')&&$child->getId()===$id)$found[]=$child;if($child instanceof self)array_push($found,...$child->getById($id));}return $found;}
+    public function getById(int $id): array{$found=[];if($this->id===$id)$found[]=$this;foreach($this->children as $child){if(method_exists($child,'getId')&&$child->getId()===$id)$found[]=$child;if($child instanceof self)array_push($found,...$child->getById($id));}if($found===[]&&$this->throwsOnMissingId)throw new InvalidArgumentException('unknown file id');return $found;}
 }
 final class ScanProfileTestJobList implements OCP\BackgroundJob\IJobList {
     public array $jobs=[];
@@ -43,8 +44,10 @@ function scanManagementScenarios(TestHarness\Connection $db, PDO $pdo): void {
         'includeSubfolders'=>false,'methods'=>['sha256']]);
     check($updated['name']==='Family archive v2'&&$updated['includeSubfolders']===false&&$updated['methods']===['sha256'],
         'SM3: owner can update profile settings');
+    $root->folder->throwsOnMissingId=true;
     try{$profileService->create('owner',['name'=>'Bad','folderIds'=>[9999],'includeSubfolders'=>true,'methods'=>['sha256']]);throw new LogicException('invisible folder accepted');}
     catch(DomainException){check(true,'SM4: inaccessible stable folder IDs cannot be saved');}
+    $root->folder->throwsOnMissingId=false;
 
     $scanId='11111111-1111-4111-8111-111111111111'; $now='2026-10-15T10:00:00Z';
     $jobs->create($scanId,'owner',$profile['id'],['folderIds'=>[42],'includeSubfolders'=>false,'methods'=>['sha256']],$now);

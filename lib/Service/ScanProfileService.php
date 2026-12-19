@@ -46,7 +46,9 @@ final class ScanProfileService {
     public function resolveFolders(string $user, array $folderIds): array {
         $userFolder=$this->root->getUserFolder($user); $resolved=[]; $rootPath=rtrim((string)$userFolder->getPath(),'/');
         foreach($folderIds as $id) {
-            $nodes=$userFolder->getById((int)$id); $nodes=is_array($nodes)?$nodes:($nodes===null?[]:[$nodes]);
+            try{$nodes=$userFolder->getById((int)$id);}
+            catch(\InvalidArgumentException){$nodes=[];}
+            $nodes=is_array($nodes)?$nodes:($nodes===null?[]:[$nodes]);
             foreach($nodes as $node) if($node instanceof Folder) {
                 try{if(!$node->isReadable())continue;}catch(\Throwable){continue;}
                 $base=rtrim((string)$userFolder->getPath(),'/').'/'; $path=(string)$node->getPath();
@@ -68,7 +70,9 @@ final class ScanProfileService {
         if(array_diff(array_keys($input),['name','folderIds','includeSubfolders','methods'])!==[]) throw new \InvalidArgumentException('invalid_profile');
         $name=$input['name']??null; $ids=$input['folderIds']??null; $methods=$input['methods']??null; $include=$input['includeSubfolders']??null;
         if($user===''||!is_string($name)||!preg_match('/^(?!\s*$)[^\x00-\x1f\x7f]{1,100}$/us',trim($name))||!is_array($ids)||!array_is_list($ids)||count($ids)<1||count($ids)>100
-            ||!is_bool($include)||!is_array($methods)||!array_is_list($methods)) throw new \InvalidArgumentException('invalid_profile');
+            ||!is_bool($include)||!is_array($methods)||!array_is_list($methods)) {
+            throw new \InvalidArgumentException('invalid_profile');
+        }
         $normalizedIds=[];
         foreach($ids as $id) { if(!is_int($id)||$id<1) throw new \InvalidArgumentException('invalid_profile'); $normalizedIds[$id]=$id; }
         $normalizedMethods=[];

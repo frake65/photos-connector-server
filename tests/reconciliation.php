@@ -48,10 +48,10 @@ final class ReconciliationFile implements OCP\Files\File {
 
 final class ReconciliationFolder implements OCP\Files\Folder {
     /** @param list<object> $children */
-    public function __construct(public string $path, public array $children = []) {}
+    public function __construct(public string $path, public array $children = [], public int $id = 0) {}
     public function getPath(): string { return $this->path; }
     public function getName(): string { return basename($this->path); }
-    public function getId(): int { return 0; }
+    public function getId(): int { return $this->id; }
     public function getDirectoryListing(): array { return $this->children; }
     public function add(object $node): void { $this->children[] = $node; }
     public function remove(object $node): void { $this->children = array_values(array_filter($this->children, static fn(object $child): bool => $child !== $node)); }
@@ -212,6 +212,36 @@ function reconciliationScenarios(TestHarness\Connection $db, PDO $pdo): void {
     check($bulkBatch['processed'] === OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_BATCH_SIZE
         && $bulkBatch['visited'] <= 4 * OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_BATCH_SIZE
         && !$bulkBatch['complete'], 'RC13b: large inventories enforce file and node work limits per batch');
+    $batchRootFiles = [
+        new ReconciliationFile(6100, '/home/alice/files/BatchRoot/one.jpg', 'one'),
+        new ReconciliationFile(6101, '/home/alice/files/BatchRoot/two.jpg', 'two'),
+    ];
+    $batchRoot = new ReconciliationFolder('/home/alice/files/BatchRoot', $batchRootFiles, 6000);
+    $userRoot->add($batchRoot);
+    $rootSeen = [];
+    $isRootSeen = static function (int $id) use (&$rootSeen): bool { return in_array($id, $rootSeen, true); };
+    $markRootSeen = static function (int $id) use (&$rootSeen): void { $rootSeen[] = $id; };
+    $rootPage1 = $scanner->scanBatch('alice', 'BatchRoot', null, 1, true, $isRootSeen, $markRootSeen);
+    $rootPage2 = $scanner->scanBatch('alice', 'BatchRoot', $rootPage1['cursor'], 1, true, $isRootSeen, $markRootSeen);
+    check($rootPage1['files'][0]['fileId'] === 6100 && $rootPage2['files'][0]['fileId'] === 6101
+        && $rootPage2['complete'] && !in_array(6000, $rootSeen, true),
+        'RC13f: resuming a root directory does not persist the root ID as an already-seen child');
+    $nestedFiles = [
+        new ReconciliationFile(6200, '/home/alice/files/ChildBatchRoot/nested/one.jpg', 'one'),
+        new ReconciliationFile(6201, '/home/alice/files/ChildBatchRoot/nested/two.jpg', 'two'),
+    ];
+    $nestedFolder = new ReconciliationFolder('/home/alice/files/ChildBatchRoot/nested', $nestedFiles, 620);
+    $childRoot = new ReconciliationFolder('/home/alice/files/ChildBatchRoot', [$nestedFolder], 621);
+    $userRoot->add($childRoot);
+    $childSeen = [];
+    $isChildSeen = static function (int $id) use (&$childSeen): bool { return in_array($id, $childSeen, true); };
+    $markChildSeen = static function (int $id) use (&$childSeen): void { $childSeen[] = $id; };
+    $childPage1 = $scanner->scanBatch('alice', 'ChildBatchRoot', null, 1, true, $isChildSeen, $markChildSeen);
+    $childPage2 = $scanner->scanBatch('alice', 'ChildBatchRoot', $childPage1['cursor'], 1, true, $isChildSeen, $markChildSeen);
+    check(($childPage1['files'][0]['fileId'] ?? null) === 6200
+        && ($childPage2['files'][0]['fileId'] ?? null) === 6201 && $childPage2['complete']
+        && count(array_filter($childSeen, static fn(int $id): bool => $id === 620)) === 1,
+        'RC13g: a nested directory is marked seen only after all of its batches are read');
     $hugeChildren = [];
     for ($i = 0; $i <= OCA\ApplePhotosConnector\Service\ExternalFileInventoryService::MAX_DIRECTORY_CHILDREN; $i++) {
         $hugeChildren[] = new ReconciliationFile(5000 + $i, '/home/alice/files/Huge/file-' . $i, 'x');

@@ -29,7 +29,7 @@ class ReconciliationController extends Controller {
     #[NoCSRFRequired]
     public function createProfile(): JSONResponse {
         $user=$this->user(); if($user instanceof JSONResponse)return $user; if(($bad=$this->requireJson())!==null)return $bad;
-        try{return new JSONResponse(['profile'=>$this->profiles->create($user,$this->request->getParams())],201);}
+        try{return new JSONResponse(['profile'=>$this->profiles->create($user,$this->profileInput())],201);}
         catch(\InvalidArgumentException){return $this->failure(400,'invalid_profile');}
         catch(\DomainException $e){return $this->failure(403,$e->getMessage()==='folder_unavailable'?'folder_unavailable':'profile_unavailable');}
         catch(\Throwable){return $this->failure(500,'profile_create_failed');}
@@ -38,7 +38,7 @@ class ReconciliationController extends Controller {
     #[NoCSRFRequired]
     public function updateProfile(int $id): JSONResponse {
         $user=$this->user(); if($user instanceof JSONResponse)return $user; if(($bad=$this->requireJson())!==null)return $bad;
-        try{$profile=$this->profiles->update($user,$id,$this->request->getParams());return $profile?new JSONResponse(['profile'=>$profile]):$this->failure(404,'profile_not_found');}
+        try{$profile=$this->profiles->update($user,$id,$this->profileInput(true));return $profile?new JSONResponse(['profile'=>$profile]):$this->failure(404,'profile_not_found');}
         catch(\InvalidArgumentException){return $this->failure(400,'invalid_profile');}
         catch(\DomainException){return $this->failure(403,'folder_unavailable');}
         catch(\Throwable){return $this->failure(500,'profile_update_failed');}
@@ -128,6 +128,12 @@ class ReconciliationController extends Controller {
     private function requireJson(): ?JSONResponse {
         $contentType=strtolower(trim(explode(';',$this->request->getHeader('Content-Type'))[0]));
         return $contentType==='application/json'?null:$this->failure(415,'json_required');
+    }
+    private function profileInput(bool $hasRouteId = false): array {
+        $params=$this->request->getParams();
+        unset($params['_route']);
+        if($hasRouteId) unset($params['id']);
+        return $params;
     }
     private function failure(int $status,string $code): JSONResponse { return new JSONResponse(['error'=>['code'=>$code]],$status); }
 }

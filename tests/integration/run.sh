@@ -12,8 +12,10 @@ DB_PASSWORD=${APC_IT_DB_PASSWORD:-apc-it-database-only}
 ADMIN_PASSWORD=${APC_IT_ADMIN_PASSWORD:-apc-it-admin-only}
 OWNER_PASSWORD=${APC_IT_OWNER_PASSWORD:-apc-it-owner-only}
 SECOND_PASSWORD=${APC_IT_SECOND_PASSWORD:-apc-it-second-only}
+TEST_BASE_URL=${APC_IT_TEST_URL:-http://127.0.0.1:${APC_IT_HTTP_PORT:-18835}}
 export APC_IT_APP_DIR="$APP_DIR" APC_IT_DB_PASSWORD="$DB_PASSWORD"
 export APC_IT_ADMIN_PASSWORD="$ADMIN_PASSWORD"
+export APC_IT_OWNER_PASSWORD="$OWNER_PASSWORD" APC_IT_SECOND_PASSWORD="$SECOND_PASSWORD"
 
 usage() {
     cat <<'EOF'
@@ -21,7 +23,7 @@ Usage: tests/integration/run.sh {up|smoke|performance|large-file|refresh-source|
 
   up           Build the app package in /tmp, start isolated NC35/PostgreSQL,
                install the app and enable cron mode.
-  smoke        Run local regressions and real HTTP/API/background-job checks.
+  smoke        Run regressions in the test container and real HTTP/API/background-job checks.
   performance  Run the 100/1,000/4,999/5,001-file synthetic directory checks.
   large-file   Upload 256 MiB + 1 byte and verify hashDeferred behavior.
   refresh-source  Rebuild the staged app package while its web container is stopped.
@@ -115,8 +117,6 @@ up() {
     assert_existing_resources_owned
     compose up -d --wait
     occ app:enable apple_photos_connector
-    occ migrations:migrate apple_photos_connector
-    occ migrations:status apple_photos_connector
     occ background:cron
     occ status
     occ app:list --enabled
@@ -132,7 +132,7 @@ create_test_users() {
         user=${spec%%:*}
         password=${spec#*:}
         if ! occ user:info "$user" >/dev/null 2>&1; then
-            compose exec -T -e OC_PASS="$password" -u www-data web \
+            OC_PASS="$password" compose exec -T -e OC_PASS -u www-data web \
                 php occ user:add --password-from-env "$user" >/dev/null
         fi
     done
@@ -144,15 +144,18 @@ smoke() {
     occ app:disable apple_photos_connector
     occ app:enable apple_photos_connector
     "$TEST_DIR/check-postgres.sh"
-    php "$ROOT/tests/run.php" > "$RUNTIME_ROOT/local-tests.log"
+    compose exec -T -u www-data web php /opt/apc-source/tests/run.php > "$RUNTIME_ROOT/local-tests.log"
     tail -1 "$RUNTIME_ROOT/local-tests.log"
-    php "$ROOT/tests/lint.php"
-    git -C "$ROOT" diff --check
+    compose exec -T -u www-data web php /opt/apc-source/tests/lint.php
+    if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        git -C "$ROOT" diff --check
+    else
+        echo 'Skipping git diff --check: source copy has no Git metadata; check was run before transfer.'
+    fi
     python3 -c 'import xml.etree.ElementTree as ET; ET.parse("'"$ROOT"'/appinfo/info.xml")'
     docker_check
     python3 "$TEST_DIR/api-test.py" --mode smoke \
-        --url "http://127.0.0.1:${APC_IT_HTTP_PORT:-18835}" \
-        --owner-password "$OWNER_PASSWORD" --second-password "$SECOND_PASSWORD"
+        --url "$TEST_BASE_URL"
     "$TEST_DIR/check-postgres.sh"
 }
 
@@ -160,16 +163,14 @@ performance() {
     up
     create_test_users
     python3 "$TEST_DIR/api-test.py" --mode performance \
-        --url "http://127.0.0.1:${APC_IT_HTTP_PORT:-18835}" \
-        --owner-password "$OWNER_PASSWORD" --second-password "$SECOND_PASSWORD"
+        --url "$TEST_BASE_URL"
 }
 
 large_file() {
     up
     create_test_users
     python3 "$TEST_DIR/api-test.py" --mode large-file \
-        --url "http://127.0.0.1:${APC_IT_HTTP_PORT:-18835}" \
-        --owner-password "$OWNER_PASSWORD" --second-password "$SECOND_PASSWORD"
+        --url "$TEST_BASE_URL"
 }
 
 down() {

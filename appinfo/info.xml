@@ -37,5 +37,7 @@ Der Import ist nicht destruktiv. Bereits in Nextcloud gespeicherte Dateien werde
     <background-jobs>
         <job>OCA\ApplePhotosConnector\BackgroundJob\ScanRecoveryJob</job>
         <job>OCA\ApplePhotosConnector\BackgroundJob\ScanWorkerJob</job>
+        <job>OCA\ApplePhotosConnector\BackgroundJob\MetadataCatalogRecoveryJob</job>
+        <job>OCA\ApplePhotosConnector\BackgroundJob\MetadataCatalogWorkerJob</job>
     </background-jobs>
 </info>

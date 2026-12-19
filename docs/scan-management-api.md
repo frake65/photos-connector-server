@@ -25,6 +25,8 @@ Create/update body:
 
 Folder IDs are stable Nextcloud file IDs. The server checks each ID at profile write and scan start, and resolves it again for every worker batch. Absolute paths are not stored in profiles. Folder listing pages up to 100 entries from a materialized directory; a directory with more than 5,000 direct children returns `truncated: true` and must not be represented as a complete list.
 
+Malformed profile fields return `400 invalid_profile`. A positive folder ID that cannot be resolved to a currently readable folder returns `403 folder_unavailable`; failed profile writes do not persist a profile.
+
 ## Scan jobs
 
 | Method | Path | Purpose |

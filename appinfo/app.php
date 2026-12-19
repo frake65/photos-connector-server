@@ -6,3 +6,5 @@ declare(strict_types=1);
 $jobList=\OC::$server->getJobList();
 $recoveryJob=\OCA\ApplePhotosConnector\BackgroundJob\ScanRecoveryJob::class;
 if(!$jobList->has($recoveryJob,null))$jobList->add($recoveryJob);
+$catalogRecoveryJob=\OCA\ApplePhotosConnector\BackgroundJob\MetadataCatalogRecoveryJob::class;
+if(!$jobList->has($catalogRecoveryJob,null))$jobList->add($catalogRecoveryJob);

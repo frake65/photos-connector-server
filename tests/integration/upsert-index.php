@@ -13,7 +13,7 @@ if (!in_array($variant, ['a', 'b'], true)) {
 
 try {
     $repository = new \OCA\ApplePhotosConnector\Db\ExternalFileIndexRepository(
-        \OC::$server->getDatabaseConnection()
+        \OCP\Server::get(\OCP\IDBConnection::class)
     );
     $repository->save('apc_owner', [
         'file_id' => 900000000000,

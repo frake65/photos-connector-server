@@ -3,6 +3,7 @@ declare(strict_types=1);
 // Minimal OCP compatibility surface for standalone SQLite tests, NOT a Nextcloud runtime.
 namespace OCP {
     interface IDBConnection {}
+    interface IUser { public function getUID(): string; }
     interface IConfig { public function getUserValue(string $user, string $app, string $key, string $default = ''): string; public function setUserValue(string $user, string $app, string $key, string $value): void; }
     interface IRequest {
         public function getHeader(string $name): string;
@@ -43,11 +44,30 @@ namespace OCP\Migration {
     class SimpleMigrationStep {}
 }
 namespace OCP\Files {
+    interface FileInfo { public function getId(): int; }
     interface IRootFolder {}
     interface File {}
     interface Folder {}
     class NotFoundException extends \RuntimeException {}
     class NotPermittedException extends \RuntimeException {}
+}
+namespace OCP\Files\Search {
+    interface ISearchOperator { public function getQueryHint(string $name,$default); public function setQueryHint(string $name,$value): void; }
+    interface ISearchComparison extends ISearchOperator {
+        public const COMPARE_LIKE='like';
+        public function getType(): string; public function getField(): string; public function getExtra(): string;
+        public function getValue(): string|int|bool|\DateTime|array;
+    }
+    interface ISearchOrder {
+        public const DIRECTION_ASCENDING='asc';
+        public function getDirection(): string; public function getField(): string; public function getExtra(): string;
+        public function sortFileInfo(\OCP\Files\FileInfo $a,\OCP\Files\FileInfo $b): int;
+    }
+    interface ISearchQuery {
+        public function getSearchOperation(): ISearchOperator; public function getLimit(): int; public function getOffset(): int;
+        public function getOrder(): array; public function getUser(): ?\OCP\IUser; public function limitToHome(): bool;
+        public function getSelectFields(): array;
+    }
 }
 namespace OCA\Photos\Album {
     class AlbumInfo {
@@ -125,6 +145,12 @@ namespace TestHarness {
         public function setMaxResults(int $limit): self { $this->order .= ' LIMIT ' . max(1, $limit); return $this; }
         public function andWhere(string ...$where): self { array_push($this->where, ...$where); return $this; }
         public function expr(): self { return $this; }
+        public function func(): object { return new class {
+            public function count(string $column = '', string $alias = ''): string {
+                $expression = 'COUNT(' . ($column === '' ? '*' : $column) . ')';
+                return $alias === '' ? $expression : $expression . ' AS ' . $alias;
+            }
+        }; }
         public function orX(string ...$where): string { return '(' . implode(' OR ', $where) . ')'; }
         public function andX(string ...$where): string { return '(' . implode(' AND ', $where) . ')'; }
         public function eq(string $key, string $parameter): string { return "$key = $parameter"; }
@@ -159,6 +185,7 @@ namespace TestHarness {
         public function fetchAllAssociative(): array { return $this->statement->fetchAll(\PDO::FETCH_ASSOC); }
         public function fetchAll(): array { return $this->fetchAllAssociative(); }
         public function fetch(): mixed { return $this->statement->fetch(\PDO::FETCH_ASSOC); }
+        public function fetchOne(): mixed { return $this->statement->fetchColumn(); }
         public function closeCursor(): void { $this->statement->closeCursor(); }
     }
     class Schema implements \OCP\DB\ISchemaWrapper {
