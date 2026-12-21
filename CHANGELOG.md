@@ -3,6 +3,15 @@
 Changes follow the Keep a Changelog categories. This package contains the server
 app; companion macOS changes below are provided for context.
 
+## [Unreleased]
+
+### Deprecated
+- `POST /api/v1/inventory`. Both companion clients (macOS and iOS) now use
+  `POST /api/v2/inventory` with an `Idempotency-Key`. v1 keeps working for
+  now and answers with `Deprecation: @1797811200` and a
+  `Link: <…/api/v2/inventory>; rel="successor-version"` header; a later
+  release removes it.
+
 ## [0.9.1] - 2026-10-10
 
 ### Fixed

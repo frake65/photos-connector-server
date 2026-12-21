@@ -14,7 +14,11 @@ Das Schema steht in `album-inventory-request.schema.json`. Fehlende Alben und Mi
 
 `source.sourceId` muss eine UUID sein. Jede Collection verlangt `kind: "album"` oder `"folder"`. `assets` und `assetIdentities` müssen, falls vorhanden, Listen nichtleerer Strings sein; bei Übermittlung beider Felder müssen ihre Inhalte übereinstimmen. Ungültige Formen werden mit HTTP 400 abgelehnt. Nicht im Inventar derselben Source gefundene Asset-Identitäten werden ausgelassen und in `membershipsSkippedUnknown` gezählt. Unerwartete Serverfehler liefern HTTP 500 mit einer allgemeinen Fehlermeldung.
 
-`POST /index.php/apps/apple_photos_connector/api/v1/inventory`
+`POST /index.php/apps/apple_photos_connector/api/v2/inventory`
+
+Beide Clients (Mac und iOS) verwenden ausschließlich diesen Endpunkt. Jeder Inventar-Batch trägt einen Header `Idempotency-Key` mit einer UUID. Wiederholt der Client denselben Batch nach einem Netzwerkfehler, HTTP 408 oder 5xx mit demselben Schlüssel, liefert der Server das gespeicherte erste Ergebnis statt eines zweiten Laufs. Derselbe Schlüssel mit anderem Inhalt ergibt HTTP 409. Ob der Server v2 kann, meldet `GET …/api/v1/status` mit `protocols.inventory >= 2`.
+
+`POST …/api/v1/inventory` ist abgekündigt. Er funktioniert vorerst unverändert, antwortet aber mit `Deprecation`- und `Link: …; rel="successor-version"`-Header und wird in einer späteren Serverversion entfernt.
 
 HTTPS, HTTP Basic Authentication mit Nextcloud-Benutzername und App-Passwort sowie `Content-Type: application/json` verwenden. Der Server authentifiziert über Nextcloud. Der Endpoint ist für normale angemeldete Benutzer verfügbar; anonyme und Cookie-only-Aufrufe werden abgewiesen. Keine CORS-Freigabe. Der Webserver muss den Authorization-Header an PHP weitergeben.
 

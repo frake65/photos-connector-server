@@ -14,13 +14,31 @@ use OCP\IRequest;
 use OCP\IUserSession;
 
 class InventoryController extends Controller {
+    /** Day `api/v1/inventory` was deprecated (RFC 9745 `Deprecation` header, Unix time). */
+    public const V1_DEPRECATED_AT = 1797811200; // 2026-12-21T00:00:00Z
+    public const V2_INVENTORY_PATH = '/index.php/apps/apple_photos_connector/api/v2/inventory';
+
     public function __construct(IRequest $request, private InventoryService $service, private IUserSession $userSession) {
         parent::__construct(Application::APP_ID, $request);
     }
 
+    /**
+     * Deprecated: the Mac and iOS clients use createV2(). Kept working until a
+     * later release removes it; every reply names its successor.
+     */
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function create(): JSONResponse {
+        return self::markDeprecated($this->createV1());
+    }
+
+    public static function markDeprecated(JSONResponse $response): JSONResponse {
+        $response->addHeader('Deprecation', '@' . self::V1_DEPRECATED_AT);
+        $response->addHeader('Link', '<' . self::V2_INVENTORY_PATH . '>; rel="successor-version"');
+        return $response;
+    }
+
+    private function createV1(): JSONResponse {
         $user = $this->userSession->getUser();
         if ($user === null) { return new JSONResponse(['error' => 'Authentication required'], 401); }
         // Only app-password/Basic-auth API calls; never allow cookie-only CSRF writes.

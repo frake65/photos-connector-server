@@ -24,6 +24,9 @@ namespace OCP\AppFramework\Http {
         public function __construct(private mixed $data, private int $status = 200) {}
         public function getStatus(): int { return $this->status; }
         public function getData(): mixed { return $this->data; }
+        private array $headers = [];
+        public function addHeader(string $name, string $value): static { $this->headers[$name] = $value; return $this; }
+        public function getHeaders(): array { return $this->headers; }
     }
 }
 namespace OCP\DB {

@@ -26,9 +26,14 @@ Die Statusantwort weist `protocols.inventory: 2` aus. Kompatible Clients senden
 Inventare an `POST /index.php/apps/apple_photos_connector/api/v2/inventory`
 mit einem stabilen UUID-`Idempotency-Key`. Ein identischer Request mit
 demselben Schlüssel gibt das gespeicherte Ergebnis zurück; ein anderer Inhalt
-unter demselben Schlüssel wird abgewiesen. Der bestehende
-`POST /index.php/apps/apple_photos_connector/api/v1/inventory` bleibt für
-ältere Clients verfügbar.
+unter demselben Schlüssel wird abgewiesen. Mac- und iOS-Client verwenden
+ausschließlich v2.
+
+`POST /index.php/apps/apple_photos_connector/api/v1/inventory` ist
+abgekündigt. Er funktioniert vorerst unverändert, antwortet aber mit den
+Headern `Deprecation: @1797811200` (21.12.2026) und
+`Link: <…/api/v2/inventory>; rel="successor-version"` und wird in einer
+späteren Version entfernt.
 
 Request, Antwort, Authentifizierung, Run-Lebenszyklus und Identitätsregeln stehen in [protocol/README.md](protocol/README.md); dort liegen die JSON-Schemas für Request, Erfolg und Controller-Fehler.
 
