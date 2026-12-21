@@ -12,7 +12,7 @@ Diese Beschreibung setzt eine frische Serverinstallation mit leerem Connector-Zu
 
 ## Inventory und Identität
 
-`POST /index.php/apps/apple_photos_connector/api/v1/inventory` erwartet `source` und `assets` gemäß `inventory-request.schema.json`. Der Server verwaltet die autoritative Import-Historie und antwortet mit `runId`, Zuständen und Upload-Tickets. `new` bedeutet, dass keine bestätigte Dateizuordnung existiert oder die zugeordnete Datei fehlt. Eine vorhandene zugeordnete Datei ergibt `known`.
+`POST /index.php/apps/apple_photos_connector/api/v2/inventory` erwartet `source` und `assets` gemäß `inventory-request.schema.json` sowie einen Header `Idempotency-Key` (UUID) pro Batch. Eine Wiederholung mit demselben Schlüssel liefert das erste Ergebnis erneut; derselbe Schlüssel mit anderem Inhalt ergibt HTTP 409. Mac- und iOS-Client verwenden nur noch v2. `…/api/v1/inventory` ist abgekündigt, antwortet mit `Deprecation`-Header und wird in einer späteren Serverversion entfernt. Der Server verwaltet die autoritative Import-Historie und antwortet mit `runId`, Zuständen und Upload-Tickets. `new` bedeutet, dass keine bestätigte Dateizuordnung existiert oder die zugeordnete Datei fehlt. Eine vorhandene zugeordnete Datei ergibt `known`.
 
 Stable Asset Identity bevorzugt den PhotoKit Cloud-Identifier. Fehlt er, wird die vorgesehene Source-/lokale Fallback-Identität verwendet. Unterschiedliche Sources werden niemals zusammengeführt. Datei- und Albumnamen sind keine Identitäten.
 
