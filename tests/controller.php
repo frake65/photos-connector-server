@@ -26,8 +26,12 @@ function controllerScenarios(InventoryRepository $repository): void {
     $data = $response->getData();
     check($response->getStatus() === 200 && $data['assets'] === [] && $data['summary'] === ['seen' => 0, 'new' => 0, 'known' => 0]
         && $repository->run('controller-test', $data['runId'])['status'] === 'completed', 'controller returns completed run with inventory response');
+    $headers = $response->getHeaders();
+    check(($headers['Deprecation'] ?? '') === '@' . InventoryController::V1_DEPRECATED_AT
+        && str_contains($headers['Link'] ?? '', '/api/v2/inventory>; rel="successor-version"'), 'v1 inventory announces its deprecation and successor');
     $session->authenticated = false;
-    check($controller->create()->getStatus() === 401, 'controller rejects unauthenticated requests');
+    $unauthenticated = $controller->create();
+    check($unauthenticated->getStatus() === 401 && isset($unauthenticated->getHeaders()['Deprecation']), 'controller rejects unauthenticated requests');
     $session->authenticated = true;
     unset($request->headers['Authorization']);
     check($controller->create()->getStatus() === 401, 'controller rejects cookie-only requests');
@@ -49,6 +53,7 @@ function controllerScenarios(InventoryRepository $repository): void {
     $request->headers['Idempotency-Key'] = '550e8400-e29b-41d4-a716-446655440008';
     $first = $controller->createV2(); $again = $controller->createV2();
     check($first->getStatus() === 200 && $first->getData() === $again->getData(), 'v2 controller replays exact run and ticket result');
+    check(!isset($first->getHeaders()['Deprecation']), 'v2 inventory is not deprecated');
     $request->params['assets'][0]['filename'] = 'changed.jpg';
     check($controller->createV2()->getStatus() === 409, 'v2 controller rejects key reuse with changed payload');
     $request->params['assets'][0]['filename'] = 'v2.jpg';
