@@ -7,15 +7,19 @@ App-ID: `apple_photos_connector`, Version 0.9.1 laut `appinfo/info.xml`. PHP ab 
 
 ## macOS-App / macOS app
 
-Die macOS-App **Photos Connector** (Version 1.1, Universal für Apple Silicon und Intel, von Apple notarisiert) gibt es hier:
+Die macOS-App **Photos Connector** (Universal für Apple Silicon und Intel, macOS 14 oder neuer, von Apple notarisiert) gibt es im Download-Repository:
 
-**[Photos-Connector-1.1-macos-universal.zip](https://www.kettenbeil.de/photos-connector/binaries/Photos-Connector-1.1-macos-universal.zip)**
+**[Neueste Version herunterladen](https://github.com/frake65/photos-connector-releases/releases/latest)** (derzeit 1.1.11)
 
-1. ZIP-Datei herunterladen und per Doppelklick entpacken.
+1. Die Datei `Photos-Connector-<Version>-macos-universal.zip` herunterladen und per Doppelklick entpacken.
 2. **Photos Connector.app** in den Ordner **Programme** ziehen.
 3. App starten und mit der Nextcloud-Instanz verbinden, auf der diese Server-App aktiviert ist.
 
-English: Download the ZIP above, unzip it, drag **Photos Connector.app** into your **Applications** folder and launch it. The app is notarized by Apple and runs natively on Apple Silicon and Intel Macs.
+Mit Homebrew: `brew trust frake65/tap && brew install --cask frake65/tap/photos-connector`
+
+Ab App-Version 1.1.11 sprechen Mac- und iOS-Client nur noch Inventar v2; dafür ist diese Server-App ab 0.8.8 nötig.
+
+English: Download the latest ZIP from [photos-connector-releases](https://github.com/frake65/photos-connector-releases/releases/latest), unzip it, drag **Photos Connector.app** into your **Applications** folder and launch it, or install it with `brew trust frake65/tap && brew install --cask frake65/tap/photos-connector`. The app is notarized by Apple and runs natively on Apple Silicon and Intel Macs (macOS 14 or later).
 
 ## Frische Serverinstallation
 

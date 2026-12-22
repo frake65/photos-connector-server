@@ -5,12 +5,12 @@
     <name lang="de">Photos Connector</name>
     <summary lang="en">Import photos, videos and albums from Apple Photos</summary>
     <summary lang="de">Fotos, Videos und Alben aus Apple Fotos importieren</summary>
-    <description lang="en">Photos Connector imports photos and videos from Apple Photos into Nextcloud Photos and can transfer their album memberships. The separate macOS companion app is required and is not included in this server app.
+    <description lang="en">Photos Connector imports photos and videos from Apple Photos into Nextcloud Photos and can transfer their album memberships. The separate macOS companion app is required and is not included in this server app. Download it from https://github.com/frake65/photos-connector-releases/releases/latest
 
 Repeated imports are incremental: only new or missing files are transferred, while already confirmed files are recognized and not uploaded again. Existing files are protected from unintended overwrites, and the configured destination structure is preserved.
 
 Imports are non-destructive. Files already stored in Nextcloud are not deleted or overwritten, and items missing from Apple Photos do not remove existing files or album memberships. Requirements: Nextcloud 35, Nextcloud Photos, and the separate Photos Connector companion app. The current release supports Nextcloud 35 and Photos 7.0.0–8.0.0.</description>
-    <description lang="de">Photos Connector importiert Fotos und Videos aus Apple Fotos in Nextcloud Photos und kann die zugehörigen Albumzuordnungen übernehmen. Die separate macOS-Begleit-App ist erforderlich und nicht Bestandteil dieser Server-App.
+    <description lang="de">Photos Connector importiert Fotos und Videos aus Apple Fotos in Nextcloud Photos und kann die zugehörigen Albumzuordnungen übernehmen. Die separate macOS-Begleit-App ist erforderlich und nicht Bestandteil dieser Server-App. Download: https://github.com/frake65/photos-connector-releases/releases/latest
 
 Wiederholte Importe sind inkrementell: Nur neue oder fehlende Dateien werden übertragen; bereits bestätigte Dateien werden erkannt und nicht erneut hochgeladen. Vorhandene Dateien werden vor unbeabsichtigtem Überschreiben geschützt, und die konfigurierte Zielstruktur bleibt erhalten.
 
