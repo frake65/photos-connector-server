@@ -5,6 +5,22 @@ the [Photos Connector server repository](https://github.com/frake65/photos-conne
 
 App-ID: `apple_photos_connector`, Version 0.9.1 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
 
+## macOS-App / macOS app
+
+Die macOS-App **Photos Connector** (Universal für Apple Silicon und Intel, macOS 14 oder neuer, von Apple notarisiert) gibt es im Download-Repository:
+
+**[Neueste Version herunterladen](https://github.com/frake65/photos-connector-releases/releases/latest)** (derzeit 1.1.11)
+
+1. Die Datei `Photos-Connector-<Version>-macos-universal.zip` herunterladen und per Doppelklick entpacken.
+2. **Photos Connector.app** in den Ordner **Programme** ziehen.
+3. App starten und mit der Nextcloud-Instanz verbinden, auf der diese Server-App aktiviert ist.
+
+Mit Homebrew: `brew trust frake65/tap && brew install --cask frake65/tap/photos-connector`
+
+Ab App-Version 1.1.11 sprechen Mac- und iOS-Client nur noch Inventar v2; dafür ist diese Server-App ab 0.8.8 nötig.
+
+English: Download the latest ZIP from [photos-connector-releases](https://github.com/frake65/photos-connector-releases/releases/latest), unzip it, drag **Photos Connector.app** into your **Applications** folder and launch it, or install it with `brew trust frake65/tap && brew install --cask frake65/tap/photos-connector`. The app is notarized by Apple and runs natively on Apple Silicon and Intel Macs (macOS 14 or later).
+
 ## Frische Serverinstallation
 
 Voraussetzung für die beschriebenen Tests ist eine frische Nextcloud-Testinstanz ohne APC-Daten. Die additive Content-Identity-Migration unterstützt bestehende Installationen ab dem APC-Basisschema, übernimmt dabei aber ausschließlich bestätigte APC-Uploads; sie hasht keine Altdateien und ändert kein Inventar-Matching. Dies beschreibt den Test-Ausgangszustand; es ist keine Anleitung zum Löschen vorhandener Nextcloud-Dateien.
