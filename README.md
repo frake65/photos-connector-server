@@ -3,7 +3,7 @@
 The server-side source, release preparation and issue tracker are maintained in
 the [Photos Connector server repository](https://github.com/frake65/photos-connector-server).
 
-App-ID: `apple_photos_connector`, Version 0.9.1 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
+App-ID: `apple_photos_connector`, Version 0.9.2 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
 
 ## macOS-App / macOS app
 

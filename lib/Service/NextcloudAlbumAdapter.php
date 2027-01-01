@@ -83,6 +83,22 @@ final class NextcloudAlbumAdapter {
         return true;
     }
 
+    /**
+     * Removes one file from one APC-managed Photos album. Used only to move
+     * an entry from a file that a scoped copy replaced to that copy.
+     */
+    public function removeFileMembership(string $userId, int $albumId, int $fileId): bool {
+        $context = ['photos_album_id' => $albumId, 'file_id' => $fileId];
+        $this->guard();
+        $album = $this->albumMapper->get($albumId);
+        if ($album === null || $album->getUserId() !== $userId) throw new \InvalidArgumentException('Cross-user membership');
+        $existing = $this->stage('album.sync.membership.superseded.lookup', $context, fn () => $this->albumMapper->getForAlbumIdAndFileId($albumId, $fileId)) !== null;
+        if (!$existing) return false;
+        $this->stage('album.sync.membership.superseded.remove', $context, fn () => $this->albumMapper->removeFile($albumId, $fileId));
+        $this->debug('album.sync.membership.superseded.removed photos_album_id='.$albumId.' file_id='.$fileId);
+        return true;
+    }
+
     private function stage(string $stage, array $context, callable $operation): mixed {
         $this->debug($stage.'.start '.json_encode($context, JSON_UNESCAPED_SLASHES));
         try {

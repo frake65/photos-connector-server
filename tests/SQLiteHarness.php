@@ -60,6 +60,7 @@ namespace OCA\Photos\Album {
         public function get(int $id): ?AlbumInfo;
         public function getForAlbumIdAndFileId(int $albumId, int $fileId): ?AlbumFile;
         public function addFile(int $albumId, int $fileId, string $owner): void;
+        public function removeFile(int $albumId, int $fileId): void;
     }
 }
 namespace OCP\Lock {

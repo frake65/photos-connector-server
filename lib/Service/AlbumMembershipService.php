@@ -47,6 +47,12 @@ class AlbumMembershipService {
         $photosAlbumId = (int)$resolved['nextcloud_album_id'];
         $this->debug('album.sync.membership.create.enter apc_album_id='.$sourceAlbumId.' apc_asset_id='.$assetId.' photos_album_id='.$photosAlbumId.' file_id='.$fileId);
         $created = $adapter->addFileMembership($userId, $photosAlbumId, $fileId, $userId);
+        // A scoped copy replaced an older file of this asset: the album shows
+        // the copy instead, not both.
+        $superseded = isset($asset['superseded_file_id']) ? (int)$asset['superseded_file_id'] : 0;
+        if ($superseded > 0 && $superseded !== $fileId) {
+            $adapter->removeFileMembership($userId, $photosAlbumId, $superseded);
+        }
         return ['album_id' => $photosAlbumId, 'file_id' => $fileId, 'created_or_reused' => $created ? 'created' : 'reused', 'album_created_or_reused' => $resolved['photos_action']];
     }
 

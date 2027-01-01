@@ -39,22 +39,31 @@ class InventoryService {
     }
 
     /** Inventory v2 is atomic: reservation, run, tickets, and replay response commit together. */
-    public function ingestIdempotent(string $user, mixed $source, mixed $assets, string $key): array {
+    /**
+     * @param mixed $scopeFolder optional destination root: an asset counts as
+     *   present only while its current file lies inside it, and its upload
+     *   ticket keeps that limit for prepare and completion.
+     */
+    public function ingestIdempotent(string $user, mixed $source, mixed $assets, string $key, mixed $scopeFolder = null): array {
         if ($user === '') { throw new \InvalidArgumentException('Authenticated user required'); }
         if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iD', $key)) {
             throw new \InvalidArgumentException('Idempotency-Key must be a UUID');
         }
         if (!is_array($source) || !is_array($assets)) { throw new \InvalidArgumentException('source object and assets array required'); }
         [$normalizedSource, $normalizedAssets] = $this->validator->validate($source, $assets);
+        $scopeFolder = $scopeFolder === null ? null : UploadTargetService::validateFolder($scopeFolder);
         $key = strtolower($key);
         $sourceId = $normalizedSource['source_id'];
+        $fingerprintInput = ['source' => $normalizedSource, 'assets' => $normalizedAssets];
+        // Unscoped requests keep their historical fingerprint.
+        if ($scopeFolder !== null) { $fingerprintInput['scopeFolder'] = $scopeFolder; }
         $fingerprint = hash('sha256', json_encode(
-            ['source' => $normalizedSource, 'assets' => $normalizedAssets],
+            $fingerprintInput,
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
         ));
 
         try {
-            return $this->repository->transaction(function () use ($user, $key, $sourceId, $fingerprint, $normalizedSource, $normalizedAssets): array {
+            return $this->repository->transaction(function () use ($user, $key, $sourceId, $fingerprint, $normalizedSource, $normalizedAssets, $scopeFolder): array {
                 $existing = $this->repository->inventoryIdempotency($user, $key);
                 if ($existing !== null) { return $this->replayResult($existing, $sourceId, $fingerprint); }
 
@@ -64,7 +73,7 @@ class InventoryService {
                 $this->repository->insertInventoryIdempotency($user, $key, $sourceId, $fingerprint, $now);
                 $run = ImportRun::start($user, $sourceId, count($normalizedAssets));
                 $this->repository->insertRun($run);
-                $result = $this->processWithinTransaction($user, $normalizedSource, $normalizedAssets, $run);
+                $result = $this->processWithinTransaction($user, $normalizedSource, $normalizedAssets, $run, $scopeFolder);
                 $this->repository->completeInventoryIdempotency($user, $key,
                     json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
                 return $result;
@@ -98,7 +107,7 @@ class InventoryService {
         return $this->repository->transaction(fn () => $this->processWithinTransaction($user, $source, $assets, $run));
     }
 
-    private function processWithinTransaction(string $user, array $source, array $assets, ImportRun $run): array {
+    private function processWithinTransaction(string $user, array $source, array $assets, ImportRun $run, ?string $scopeFolder = null): array {
             $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
             $sourceId = $source['source_id'];
             // A write precedes the asset read: concurrent inventories serialize on this source row.
@@ -136,7 +145,8 @@ class InventoryService {
                 $current = $this->repository->getCurrentTarget($user, $sourceId, (int)$row['id']);
                 // A persisted mapping is authoritative only while its file
                 // still exists. Missing files are recoverable during a normal import.
-                $retarget = $current !== null && !$this->files->exists($user, $current['path']);
+                $outsideScope = $current !== null && $scopeFolder !== null && !UploadTargetService::insideFolder($current['path'], $scopeFolder);
+                $retarget = $current !== null && ($outsideScope || !$this->files->exists($user, $current['path']));
                 $uploaded = $current !== null && !$retarget;
                 $upload = null;
                 if (!$uploaded) {
@@ -148,7 +158,7 @@ class InventoryService {
                             'user_id' => $user, 'asset_id' => $id, 'filename' => $asset['filename'], 'status' => 'pending',
                             'created_at' => $now,
                             'retarget_allowed' => $retarget, 'base_target_id' => $current['id'] ?? null,
-                        ]);
+                        ] + ($scopeFolder === null ? [] : ['scope_folder' => $scopeFolder]));
                         $tickets[$id] = ['uploadId' => $uploadId, 'assetId' => (string)$id];
                     }
                     $upload = $tickets[$id];

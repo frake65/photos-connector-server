@@ -57,4 +57,6 @@ contentIdentityScenarios();
 require __DIR__ . '/inventory-idempotency.php';
 inventoryIdempotencyScenarios($pdo);
 inventoryIdempotencyConcurrencyScenario();
+require __DIR__ . '/folder-scope.php';
+folderScopeScenarios();
 echo "All standalone SQLite tests passed.\n";

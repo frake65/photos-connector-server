@@ -58,6 +58,17 @@ class UploadedFileLocator {
         } finally { fclose($stream); }
         return ['bytes' => $bytes, 'sha256' => hash_final($hash)];
     }
+    /** Server-side copy inside the user's files; the source stays untouched. */
+    public function copy(string $user, string $from, string $to): void {
+        $folder = $this->root->getUserFolder($user);
+        $node = $folder->get($from);
+        if (!$node instanceof File || !$node->isReadable()) {
+            throw new \InvalidArgumentException('Copy source is unavailable');
+        }
+        if ($folder->nodeExists($to)) { throw new \InvalidArgumentException('Copy target exists'); }
+        $node->copy($folder->getFullPath($to));
+    }
+
     public function fileId(string $user, string $path): int {
         $node = $this->root->getUserFolder($user)->get($path);
         if (!$node instanceof File || !$node->isReadable() || !$node->isUpdateable()) {

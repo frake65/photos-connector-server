@@ -5,6 +5,21 @@ app; companion macOS changes below are provided for context.
 
 ## [Unreleased]
 
+### Added
+- Optional `scopeFolder` on `POST /api/v2/inventory`. When set, an asset
+  counts as present only while its current file lies inside that folder;
+  otherwise it gets an upload ticket even if the file exists elsewhere.
+  Prepare and completion of such a ticket stay inside the folder: no
+  reservation outside it is reused. Identical content that lies elsewhere is
+  copied into the reserved target on the server (prepare answers `present`),
+  so the client does not upload it again; the file at the old location is
+  left untouched. In the asset's synced Photos albums, the entry of the
+  replaced file moves to the copy (`apc_assets.superseded_file_id`). Requests without `scopeFolder` behave as
+  before. `GET /api/v1/status` announces the feature as
+  `features.inventoryScopeFolder`, so clients offer the setting only on
+  servers that support it. Adds the nullable column `apc_uploads.scope_folder` (app version
+  0.9.2 so the migration runs).
+
 ### Deprecated
 - `POST /api/v1/inventory`. Both companion clients (macOS and iOS) now use
   `POST /api/v2/inventory` with an `Idempotency-Key`. v1 keeps working for

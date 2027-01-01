@@ -34,10 +34,11 @@ class UploadService {
                 $alreadyCurrent = InventoryRepository::sameTarget($current, $ticket['target_id']);
                 if (!$sameBase && !$alreadyCurrent) { throw new \InvalidArgumentException('Upload superseded'); }
                 if ($sameBase && $current && (!InventoryRepository::canRetarget($ticket)
-                    || $this->files->exists($user, $current['path']))) {
+                    || ($this->files->exists($user, $current['path']) && !UploadTargetService::replacesOutsideScope($ticket, $current)))) {
                     throw new \InvalidArgumentException('Retarget no longer authorized');
                 }
-                $this->files->withVerifiedFile($user, $path, function (array $actual, int $fileId) use ($target, $asset, $user, $sourceId, $path, $uploadId, $alreadyCurrent): void {
+                $superseded = UploadTargetService::replacesOutsideScope($ticket, $current) ? ($asset['nextcloud_file_id'] ?? null) : null;
+                $this->files->withVerifiedFile($user, $path, function (array $actual, int $fileId) use ($target, $asset, $user, $sourceId, $path, $uploadId, $alreadyCurrent, $superseded): void {
                     if ($actual['bytes'] !== (int)$target['bytes'] || !hash_equals($target['sha256'], $actual['sha256'])) {
                         throw new \InvalidArgumentException('Uploaded content does not match original');
                     }
@@ -45,7 +46,7 @@ class UploadService {
                         $this->repository->setCurrentTarget($user, $sourceId, (int)$asset['id'], (int)$target['id']);
                         $this->repository->updateOwned('apc_assets', $user, 'id', $asset['id'], [
                             'nextcloud_file_id' => $fileId, 'nextcloud_path' => $path, 'uploaded_at' => ImportRun::now(),
-                        ]);
+                        ] + ($superseded === null ? [] : ['superseded_file_id' => (int)$superseded]));
                     }
                     $this->repository->updateOwned('apc_uploads', $user, 'upload_id', $uploadId, ['status' => 'uploaded']);
                     $this->repository->contentIdentities()->recordConfirmedTarget(
