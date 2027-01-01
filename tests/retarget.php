@@ -213,6 +213,7 @@ function retargetRaceScenario(): void {
         (new OCA\ApplePhotosConnector\Migration\Version008000Date20260910000000())->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
         $contentMigration = new OCA\ApplePhotosConnector\Migration\Version008600Date20260918000000(new TestHarness\Connection($pdo));
         $contentMigration->changeSchema(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
+        (new OCA\ApplePhotosConnector\Migration\Version009500Date20270101210000())->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
         $schema->apply($pdo);
         $contentMigration->postSchemaChange(new class implements OCP\Migration\IOutput {},fn()=>$schema,[]);
         $f=new RetargetFixture($pdo);$f->missing();$runs=[$f->scan(),$f->scan()];

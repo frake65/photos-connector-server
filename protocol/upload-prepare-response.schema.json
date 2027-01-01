@@ -9,6 +9,7 @@
     "path": {"type": "string", "pattern": "^Photos/Apple Photos Connector/[^/]+$"},
     "bytes": {"type": "integer", "minimum": 0},
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "state": {"enum": ["missing", "present"]}
+    "state": {"enum": ["missing", "present"]},
+    "copiedOnServer": {"const": true, "description": "Only with state present: the server just copied identical content from another folder into path."}
   }
 }

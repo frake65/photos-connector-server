@@ -2,13 +2,14 @@
 declare(strict_types=1);
 namespace OCA\ApplePhotosConnector\Service;
 
+use OCP\Files\Cache\IFileAccess;
 use OCP\Files\IRootFolder;
 use OCP\Files\File;
 use OCP\Files\NotFoundException;
 
 /** Resolve through the authenticated user's filesystem, never trust a client-supplied file ID. */
 class UploadedFileLocator {
-    public function __construct(private IRootFolder $root) {}
+    public function __construct(private IRootFolder $root, private ?IFileAccess $index = null) {}
     public function exists(string $user, string $path): bool {
         return $this->root->getUserFolder($user)->nodeExists($path);
     }
@@ -92,6 +93,18 @@ class UploadedFileLocator {
                 'fileId' => (int)$node->getId(), 'bytes' => (int)$node->getSize()];
         }
         return $found;
+    }
+
+    /**
+     * Where a file that the user cannot reach still exists, by file ID:
+     * 'trash', 'elsewhere' (for example a storage that is not mounted), or null
+     * when Nextcloud no longer knows it at all.
+     */
+    public function remains(int $fileId): ?string {
+        if ($this->index === null) { throw new \LogicException('File index required'); }
+        $entry = $this->index->getByFileId($fileId);
+        if ($entry === null) { return null; }
+        return str_starts_with($entry->getPath(), 'files_trashbin/') ? 'trash' : 'elsewhere';
     }
 
     /**

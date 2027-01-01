@@ -6,6 +6,8 @@ app; companion macOS changes below are provided for context.
 ## [Unreleased]
 
 ### Added
+- `uploads/prepare` marks a file the server just copied into the target folder
+  with `copiedOnServer: true`, so the apps can count it apart from uploads.
 - Administration page "Photos Connector" to check the imported files of all
   accounts: quick check (presence and size), content check (SHA-256) and
   rescan. Lists files by status, account and name, and shows the last result.
@@ -15,7 +17,32 @@ app; companion macOS changes below are provided for context.
   Files themselves are never written, moved or deleted.
 - occ commands `apple-photos-connector:files:status`, `files:list`,
   `files:check` and `files:rescan`.
+- "Albums" tab and the occ commands `apple-photos-connector:album:check` and
+  `album:repair`: compare the transferred albums with Nextcloud Photos, show
+  missing albums, missing photos and entries of replaced files, and repair the
+  selected albums. Nothing is repaired without an explicit selection.
+- Clean up missing files: removes their database entries after searching for
+  each file again, from the administration page (with confirmation) or with
+  `apple-photos-connector:files:cleanup` (`--dry-run`, `--include-trash`,
+  `--force`). Files that turn up again, cannot be reached, lie in the trash or
+  belong to an import of the last hour are kept (app version 0.9.4).
+- The cleanup can also remove entries with status "Not uploaded" that have not
+  been part of an import for 30 days and have no file in Nextcloud
+  (`files:cleanup --not-uploaded`).
+- "Do not import again" for missing files, from the administration page or with
+  `apple-photos-connector:files:exclude` (`--undo`, `--dry-run`, `--force`):
+  later imports skip the photo, for iCloud photos from every device of the
+  account. The inventory answers `known` for it, so no client update is needed.
+  The mark ends when it is undone or the file turns up again. Adds the nullable
+  column `apc_assets.excluded_at` (app version 0.9.5).
+- The check tells files in the trash, and files that exist but cannot be
+  reached by the account, from deleted files.
 - Migration adds the table `apc_file_checks` (app version 0.9.3).
+
+### Fixed
+- Album sync no longer fails on an album entry whose replaced file is gone.
+- Without Nextcloud Photos, only `album:sync` is unavailable in occ instead of
+  every command registered after it.
 
 ## [0.9.2] - 2027-01-01
 

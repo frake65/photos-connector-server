@@ -44,6 +44,9 @@ namespace OCP\Migration {
     interface IOutput {}
     class SimpleMigrationStep {}
 }
+namespace OCP\Files\Cache {
+    interface IFileAccess {}
+}
 namespace OCP\Files {
     interface IRootFolder {}
     interface File {}
@@ -63,6 +66,9 @@ namespace OCA\Photos\Album {
         public function addFile(int $albumId, int $fileId, string $owner): void;
         public function removeFile(int $albumId, int $fileId): void;
     }
+}
+namespace Psr\Container {
+    interface ContainerInterface { public function get(string $id): mixed; }
 }
 namespace OCP\Lock {
     interface ILockingProvider { public const LOCK_SHARED = 1; }
@@ -92,10 +98,12 @@ namespace TestHarness {
         public function select(string ...$columns): self { $this->operation = 'select'; $this->columns=implode(',', $columns) ?: '*'; return $this; }
         public function from(string $table, ?string $alias = null): self { $this->table = $table . ($alias ? ' ' . $alias : ''); return $this; }
         public function insert(string $table): self { $this->operation = 'insert'; $this->table = $table; return $this; }
+        public function delete(string $table): self { $this->operation = 'delete'; $this->table = $table; return $this; }
         public function update(string $table): self { $this->operation = 'update'; $this->table = $table; return $this; }
         public function values(array $values): self { $this->values = $values; return $this; }
         public function set(string $key, string $value): self { $this->values[$key] = $value; return $this; }
         public function where(string ...$where): self { $this->where = $where; return $this; }
+        public function andWhere(string ...$where): self { $this->where = [...$this->where, ...$where]; return $this; }
         public function orderBy(string $column, string $direction = 'ASC'): self { $this->order = " ORDER BY $column $direction"; return $this; }
         public function selectAlias(string $select, string $alias): self {
             $column = "$select AS $alias";
@@ -110,7 +118,9 @@ namespace TestHarness {
         public function setFirstResult(int $offset): self { $this->offset = $offset; return $this; }
         public function expr(): self { return $this; }
         public function andX(string ...$where): string { return '(' . implode(' AND ', $where) . ')'; }
+        public function neq(string $key, string $parameter): string { return "$key <> $parameter"; }
         public function gt(string $key, string $parameter): string { return "$key > $parameter"; }
+        public function lt(string $key, string $parameter): string { return "$key < $parameter"; }
         public function in(string $key, string $parameters): string { return "$key IN $parameters"; }
         public function isNull(string $key): string { return "$key IS NULL"; }
         public function iLike(string $key, string $parameter): string { return "$key LIKE $parameter ESCAPE '\\'"; }
@@ -130,6 +140,7 @@ namespace TestHarness {
             $sql = match ($this->operation) {
                 'select' => 'SELECT ' . ($this->columns ?? '*') . ' FROM ' . $this->table . ($this->joins ? ' ' . implode(' ', $this->joins) : ''),
                 'insert' => 'INSERT INTO ' . $this->table . ' (' . implode(',', array_keys($this->values)) . ') VALUES (' . implode(',', $this->values) . ')',
+                'delete' => 'DELETE FROM ' . $this->table,
                 'update' => 'UPDATE ' . $this->table . ' SET ' . implode(',', array_map(fn ($key) => "$key = " . $this->values[$key], array_keys($this->values))),
             };
             if ($this->where) { $sql .= ' WHERE ' . implode(' AND ', $this->where); }

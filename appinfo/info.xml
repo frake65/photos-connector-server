@@ -15,7 +15,7 @@ Imports are non-destructive. Files already stored in Nextcloud are not deleted o
 Wiederholte Importe sind inkrementell: Nur neue oder fehlende Dateien werden übertragen; bereits bestätigte Dateien werden erkannt und nicht erneut hochgeladen. Vorhandene Dateien werden vor unbeabsichtigtem Überschreiben geschützt, und die konfigurierte Zielstruktur bleibt erhalten.
 
 Der Import ist nicht destruktiv. Bereits in Nextcloud gespeicherte Dateien werden weder gelöscht noch überschrieben. Elemente, die in Apple Fotos fehlen, entfernen keine vorhandenen Dateien oder Albumzuordnungen. Voraussetzungen: Nextcloud 35, Nextcloud Photos und die separate Photos-Connector-Begleit-App. Diese Version unterstützt Nextcloud 35 und Photos 7.0.0–8.0.0.</description>
-    <version>0.9.3</version>
+    <version>0.9.5</version>
     <licence>AGPL-3.0-or-later</licence>
     <author>Frank Kettenbeil</author>
     <namespace>ApplePhotosConnector</namespace>
@@ -32,11 +32,16 @@ Der Import ist nicht destruktiv. Bereits in Nextcloud gespeicherte Dateien werde
         <nextcloud min-version="35" max-version="35"/>
     </dependencies>
     <commands>
-        <command>OCA\ApplePhotosConnector\Command\AlbumSyncCommand</command>
         <command>OCA\ApplePhotosConnector\Command\FilesStatusCommand</command>
+        <command>OCA\ApplePhotosConnector\Command\AlbumCheckCommand</command>
+        <command>OCA\ApplePhotosConnector\Command\AlbumRepairCommand</command>
         <command>OCA\ApplePhotosConnector\Command\FilesListCommand</command>
         <command>OCA\ApplePhotosConnector\Command\FilesCheckCommand</command>
         <command>OCA\ApplePhotosConnector\Command\FilesRescanCommand</command>
+        <command>OCA\ApplePhotosConnector\Command\FilesCleanupCommand</command>
+        <command>OCA\ApplePhotosConnector\Command\FilesExcludeCommand</command>
+        <!-- Last: it cannot be constructed without Photos, and Nextcloud skips every command after it. -->
+        <command>OCA\ApplePhotosConnector\Command\AlbumSyncCommand</command>
     </commands>
     <settings>
         <admin>OCA\ApplePhotosConnector\Settings\AdminSettings</admin>

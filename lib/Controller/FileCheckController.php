@@ -33,6 +33,7 @@ class FileCheckController extends Controller {
             'summary' => $this->checks->summary($scope),
             'total' => $this->checks->count($filter),
             'checkable' => $this->checks->count($filter, true),
+            'abandoned' => $filter->status === FileCheckFilter::NOT_UPLOADED ? $this->service->countAbandoned($filter) : 0,
             'offset' => $offset,
             'limit' => self::PAGE,
             'files' => array_map(self::file(...), $this->checks->page($filter, $offset, self::PAGE)),
@@ -53,6 +54,43 @@ class FileCheckController extends Controller {
         }
     }
 
+    /**
+     * Remove entries of missing files, or with status "not_uploaded" those of
+     * abandoned uploads. The service verifies each entry again.
+     */
+    public function cleanup(): JSONResponse {
+        try {
+            $filter = $this->filter();
+            $includeTrash = $this->request->getParam('includeTrash') ?? false;
+            if (!is_bool($includeTrash)) { throw new \InvalidArgumentException('includeTrash must be a boolean'); }
+            $after = max(0, (int)$this->request->getParam('after'));
+            set_time_limit(0);
+            return new JSONResponse($filter->status === FileCheckFilter::NOT_UPLOADED
+                ? $this->service->cleanupAbandoned($filter, false, $after, self::SECONDS)
+                : $this->service->cleanup($filter, $includeTrash, false, $after, self::SECONDS));
+        } catch (\InvalidArgumentException $error) {
+            return new JSONResponse(['error' => $error->getMessage()], 400);
+        }
+    }
+
+    /** Keep imports from uploading missing files again; reversible with readmit(). */
+    public function exclude(): JSONResponse {
+        try {
+            set_time_limit(0);
+            return new JSONResponse($this->service->exclude($this->filter(), false, max(0, (int)$this->request->getParam('after')), self::SECONDS));
+        } catch (\InvalidArgumentException $error) {
+            return new JSONResponse(['error' => $error->getMessage()], 400);
+        }
+    }
+
+    public function readmit(): JSONResponse {
+        try {
+            return new JSONResponse($this->service->readmit($this->filter(), false, max(0, (int)$this->request->getParam('after')), self::SECONDS));
+        } catch (\InvalidArgumentException $error) {
+            return new JSONResponse(['error' => $error->getMessage()], 400);
+        }
+    }
+
     private function filter(): FileCheckFilter {
         return FileCheckFilter::from($this->request->getParam('user'), null, $this->request->getParam('status'),
             $this->request->getParam('search'), $this->request->getParam('ids'));
@@ -68,6 +106,10 @@ class FileCheckController extends Controller {
     }
 
     public static function status(array $row): string {
-        return $row['target_id'] === null ? FileCheckFilter::NOT_UPLOADED : ($row['status'] ?? FileCheckFilter::UNCHECKED);
+        return match (true) {
+            $row['excluded_at'] !== null => FileCheckFilter::EXCLUDED,
+            $row['target_id'] === null => FileCheckFilter::NOT_UPLOADED,
+            default => $row['status'] ?? FileCheckFilter::UNCHECKED,
+        };
     }
 }

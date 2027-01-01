@@ -10,7 +10,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
-/** Options and output shared by the files:* commands. */
+/** Options and output shared by the file and album check commands. */
 abstract class FilesCommand extends Command {
     protected function addFilterOptions(): static {
         return $this->addOption('user', 'u', InputOption::VALUE_REQUIRED, 'Only files of this user')
@@ -49,8 +49,9 @@ abstract class FilesCommand extends Command {
         $result = $service->run($this->filter($input), $mode, onResult: function (array $row, array $result) use ($output, $json, $progress, &$problems): void {
             $line = ['asset' => (int)$row['id'], 'user' => $row['user_id'], 'path' => $row['path'], 'status' => $result['status'],
                 'detail' => $result['detail'], 'foundPath' => $result['foundPath']];
-            if ($result['status'] !== FileCheckService::OK && $json) { $problems[] = $line; }
-            if ($result['status'] !== FileCheckService::OK && !$json) {
+            $fine = in_array($result['status'], [FileCheckService::OK, FileCheckFilter::EXCLUDED], true);
+            if (!$fine && $json) { $problems[] = $line; }
+            if (!$fine && !$json) {
                 $progress?->clear();
                 $output->writeln(self::describe($line), OutputInterface::OUTPUT_RAW);
                 $progress?->display();
@@ -66,7 +67,7 @@ abstract class FilesCommand extends Command {
             if ($mode === FileCheckService::RESCAN) { $output->writeln("References corrected: {$result['repaired']}"); }
             foreach ($result['counts'] as $status => $count) { $output->writeln("  $status: $count"); }
         }
-        return $result['processed'] === $result['counts'][FileCheckService::OK] ? self::SUCCESS : self::FAILURE;
+        return $result['processed'] === $result['counts'][FileCheckService::OK] + $result['counts'][FileCheckFilter::EXCLUDED] ? self::SUCCESS : self::FAILURE;
     }
 
     protected static function describe(array $line): string {
