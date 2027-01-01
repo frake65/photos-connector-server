@@ -14,7 +14,9 @@ app; companion macOS changes below are provided for context.
   copied into the reserved target on the server (prepare answers `present`),
   so the client does not upload it again; the file at the old location is
   left untouched. Requests without `scopeFolder` behave as
-  before. Adds the nullable column `apc_uploads.scope_folder` (app version
+  before. `GET /api/v1/status` announces the feature as
+  `features.inventoryScopeFolder`, so clients offer the setting only on
+  servers that support it. Adds the nullable column `apc_uploads.scope_folder` (app version
   0.9.2 so the migration runs).
 
 ### Deprecated
