@@ -14,7 +14,7 @@ function folderScopeScenarios(): void {
     check($run['assets'][0]['state'] === 'new' && $run['assets'][0]['upload'] !== null, 'S3: a file outside the scope is uploaded again');
     rejects(fn () => $f->reserve($run, 'Elsewhere/2026/09'), 'S4: a scoped ticket refuses a folder outside its scope');
     $target = $f->reserve($run, 'New/2026/09');
-    check($target['state'] === 'present' && $target['path'] === 'New/2026/09/test.jpg' && $f->files->copies === [[$f->old['path'], 'New/2026/09/test.jpg']],
+    check($target['state'] === 'present' && ($target['copiedOnServer'] ?? false) === true && $target['path'] === 'New/2026/09/test.jpg' && $f->files->copies === [[$f->old['path'], 'New/2026/09/test.jpg']],
         'S5: the server copies the existing file into the chosen folder instead of asking for an upload');
     $f->ack($run, $target['path']);
     check($f->current()['path'] === 'New/2026/09/test.jpg' && isset($f->files->files[$f->old['path']]), 'S6: completion switches to the new copy and leaves the old file untouched');
@@ -33,6 +33,7 @@ function folderScopeScenarios(): void {
     $g = new RetargetFixture();
     $plain = $scan($g, null, $input, $other);
     $reused = $g->prepare->prepare($g->user, $other['sourceId'], $plain['runId'], $plain['assets'][0]['upload']['uploadId'], 8, hash('sha256', 'ORIGINAL'), 'Fresh/2026/09');
+    check(!isset($reused['copiedOnServer']), 'S14: only server copies carry copiedOnServer');
     check($reused['state'] === 'contentAlreadyPresent', 'S9: without scope identical content elsewhere is still reused');
 
     $c = new RetargetFixture();
