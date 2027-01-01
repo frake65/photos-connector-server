@@ -59,4 +59,7 @@ inventoryIdempotencyScenarios($pdo);
 inventoryIdempotencyConcurrencyScenario();
 require __DIR__ . '/folder-scope.php';
 folderScopeScenarios();
+require __DIR__ . '/file-checks.php';
+fileCheckScenarios();
+fileIndexRefreshScenarios();
 echo "All standalone SQLite tests passed.\n";

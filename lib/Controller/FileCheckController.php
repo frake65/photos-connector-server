@@ -1,0 +1,73 @@
+<?php
+declare(strict_types=1);
+namespace OCA\ApplePhotosConnector\Controller;
+
+use OCA\ApplePhotosConnector\AppInfo\Application;
+use OCA\ApplePhotosConnector\Db\FileCheckRepository;
+use OCA\ApplePhotosConnector\Service\FileCheckFilter;
+use OCA\ApplePhotosConnector\Service\FileCheckService;
+use OCP\AppFramework\Controller;
+use OCP\AppFramework\Http\JSONResponse;
+use OCP\IRequest;
+
+/**
+ * Backend of the administration page. Deliberately without NoAdminRequired and
+ * NoCSRFRequired: Nextcloud then admits administrators with a valid request
+ * token only.
+ */
+class FileCheckController extends Controller {
+    /** One request stays short; the page continues with the returned cursor. */
+    private const SECONDS = 5.0;
+    private const PAGE = 50;
+
+    public function __construct(IRequest $request, private FileCheckRepository $checks, private FileCheckService $service) {
+        parent::__construct(Application::APP_ID, $request);
+    }
+
+    public function index(): JSONResponse {
+        try { $filter = $this->filter(); }
+        catch (\InvalidArgumentException $error) { return new JSONResponse(['error' => $error->getMessage()], 400); }
+        $offset = max(0, (int)$this->request->getParam('offset'));
+        $scope = new FileCheckFilter($filter->user, null, null, $filter->search);
+        return new JSONResponse([
+            'summary' => $this->checks->summary($scope),
+            'total' => $this->checks->count($filter),
+            'checkable' => $this->checks->count($filter, true),
+            'offset' => $offset,
+            'limit' => self::PAGE,
+            'files' => array_map(self::file(...), $this->checks->page($filter, $offset, self::PAGE)),
+        ]);
+    }
+
+    public function check(): JSONResponse {
+        try {
+            $filter = $this->filter();
+            $mode = $this->request->getParam('mode');
+            if (!is_string($mode)) { throw new \InvalidArgumentException('Unknown check mode'); }
+            // Hashing one large video may outlast the browser or a proxy; its result is stored anyway.
+            set_time_limit(0);
+            ignore_user_abort(true);
+            return new JSONResponse($this->service->run($filter, $mode, max(0, (int)$this->request->getParam('after')), null, self::SECONDS));
+        } catch (\InvalidArgumentException $error) {
+            return new JSONResponse(['error' => $error->getMessage()], 400);
+        }
+    }
+
+    private function filter(): FileCheckFilter {
+        return FileCheckFilter::from($this->request->getParam('user'), null, $this->request->getParam('status'),
+            $this->request->getParam('search'), $this->request->getParam('ids'));
+    }
+
+    private static function file(array $row): array {
+        return [
+            'id' => (int)$row['id'], 'user' => $row['user_id'], 'source' => $row['source_name'],
+            'filename' => $row['filename'], 'path' => $row['path'], 'bytes' => $row['bytes'] === null ? null : (int)$row['bytes'],
+            'status' => self::status($row), 'detail' => $row['detail'], 'foundPath' => $row['found_path'],
+            'checkedAt' => $row['checked_at'], 'contentCheckedAt' => $row['content_checked_at'],
+        ];
+    }
+
+    public static function status(array $row): string {
+        return $row['target_id'] === null ? FileCheckFilter::NOT_UPLOADED : ($row['status'] ?? FileCheckFilter::UNCHECKED);
+    }
+}

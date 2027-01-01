@@ -3,7 +3,7 @@
 The server-side source, release preparation and issue tracker are maintained in
 the [Photos Connector server repository](https://github.com/frake65/photos-connector-server).
 
-App-ID: `apple_photos_connector`, Version 0.9.2 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
+App-ID: `apple_photos_connector`, Version 0.9.3 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
 
 ## macOS-App / macOS app
 
@@ -85,6 +85,46 @@ Beim Erzeugen eines Deployment-Archivs auf macOS müssen AppleDouble-Metadateien
 sh build-package.sh
 ```
 
+## Importierte Dateien prüfen und neu scannen
+
+Unter **Verwaltungseinstellungen → Photos Connector** vergleicht die App die in
+ihrer Datenbank erfassten Dateien aller Konten mit den tatsächlichen Dateien in
+Nextcloud. Die Seite ist nur für Administratoren zugänglich. Keine der
+Funktionen schreibt, verschiebt oder löscht eine Datei.
+
+| Funktion | Was geprüft wird |
+| --- | --- |
+| Schnellprüfung | Vorhandensein und Größe laut Nextcloud-Dateiindex |
+| Inhalt prüfen | zusätzlich SHA-256 der tatsächlichen Bytes |
+| Neu scannen | Dateiindex vom Speicher auffrischen, Inhalt prüfen, veraltete Zuordnungen korrigieren |
+
+| Status | Bedeutung |
+| --- | --- |
+| `ok` | Datei entspricht dem importierten Original (nach einer Schnellprüfung: vorhanden, Größe stimmt) |
+| `outdated` | Original vorhanden, aber unter anderem Pfad oder anderer Datei-ID; „Neu scannen“ korrigiert das |
+| `changed` | Inhalt weicht vom Original ab; wird nur gemeldet |
+| `missing` | Datei fehlt; der nächste Import fordert sie erneut an |
+| `error` | Prüfung nicht möglich, z. B. Datei gesperrt oder Speicher nicht verfügbar |
+| `unchecked` / `not_uploaded` | noch nie geprüft / noch kein bestätigter Upload |
+
+Dieselben Funktionen stehen als occ-Kommandos bereit, empfohlen für große
+Mediatheken und für cron:
+
+```sh
+php occ apple-photos-connector:files:status [--user USER] [--source UUID]
+php occ apple-photos-connector:files:list --status problems [--limit 100] [--offset 0]
+php occ apple-photos-connector:files:check [--full] [--user USER] [--status STATUS] [--asset ID]
+php occ apple-photos-connector:files:rescan [--user USER] [--status STATUS] [--asset ID]
+```
+
+Alle kennen `--output json`. `--status problems` fasst `outdated`, `changed`,
+`missing` und `error` zusammen. `files:check` und `files:rescan` enden mit
+Exit-Code 1, wenn Probleme übrig bleiben.
+
+Dateien, die direkt auf dem Speicher gelöscht oder ersetzt wurden, erkennt die
+Schnellprüfung erst nach „Neu scannen“ oder `occ files:scan`. Ist der Speicher
+eines Kontos nicht eingehängt, bleibt der Dateiindex unverändert.
+
 ## Tests und statische Prüfungen
 
 Ohne Nextcloud, mit PHP 8.2+ und PDO SQLite:
@@ -107,7 +147,7 @@ Dieser Lauf verwendet Nextclouds echten QueryBuilder und dieselben Inventarszena
 ## Paketierung / Packaging
 
 Run `sh build-package.sh` from the repository root. The default
-output is `.build/server/apple_photos_connector-0.9.1.tar.gz`, containing exactly
+output is `.build/server/apple_photos_connector-0.9.3.tar.gz`, containing exactly
 one `apple_photos_connector/` directory. The script stages only runtime folders,
 README, composer metadata, LICENSE and CHANGELOG; tests and tooling are excluded.
 It strips macOS archive metadata. No signing or upload occurs.

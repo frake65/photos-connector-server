@@ -6,6 +6,20 @@ app; companion macOS changes below are provided for context.
 ## [Unreleased]
 
 ### Added
+- Administration page "Photos Connector" to check the imported files of all
+  accounts: quick check (presence and size), content check (SHA-256) and
+  rescan. Lists files by status, account and name, and shows the last result.
+- Rescan refreshes Nextcloud's file index from storage and corrects outdated
+  references: files that were moved, renamed or restored are recognized by
+  their content instead of being uploaded again or failing the album sync.
+  Files themselves are never written, moved or deleted.
+- occ commands `apple-photos-connector:files:status`, `files:list`,
+  `files:check` and `files:rescan`.
+- Migration adds the table `apc_file_checks` (app version 0.9.3).
+
+## [0.9.2] - 2027-01-01
+
+### Added
 - Optional `scopeFolder` on `POST /api/v2/inventory`. When set, an asset
   counts as present only while its current file lies inside that folder;
   otherwise it gets an upload ticket even if the file exists elsewhere.

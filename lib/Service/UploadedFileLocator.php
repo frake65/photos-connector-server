@@ -4,6 +4,7 @@ namespace OCA\ApplePhotosConnector\Service;
 
 use OCP\Files\IRootFolder;
 use OCP\Files\File;
+use OCP\Files\NotFoundException;
 
 /** Resolve through the authenticated user's filesystem, never trust a client-supplied file ID. */
 class UploadedFileLocator {
@@ -75,5 +76,64 @@ class UploadedFileLocator {
             throw new \InvalidArgumentException('Uploaded file is unavailable');
         }
         return (int)$node->getId();
+    }
+
+    /**
+     * Files that may be the recorded one: first at its path, then by file ID
+     * in case it was moved or renamed inside the user's files.
+     *
+     * @return list<array{path: string, fileId: int, bytes: int}>
+     */
+    public function candidates(string $user, string $path, ?int $fileId): array {
+        $folder = $this->root->getUserFolder($user);
+        $found = [];
+        foreach ($this->nodes($folder, $path, $fileId) as $node) {
+            $found[] = ['path' => ltrim((string)$folder->getRelativePath($node->getPath()), '/'),
+                'fileId' => (int)$node->getId(), 'bytes' => (int)$node->getSize()];
+        }
+        return $found;
+    }
+
+    /**
+     * Bring Nextcloud's file index in line with the storage for one file. A
+     * file that exists only on the storage is indexed by looking it up.
+     */
+    public function refreshIndex(string $user, string $path, ?int $fileId): void {
+        $folder = $this->root->getUserFolder($user);
+        foreach ($this->nodes($folder, $path, $fileId) as $node) {
+            $storage = $node->getStorage();
+            $internal = $node->getInternalPath();
+            // Waits for no writer: an active upload raises LockedException instead.
+            $node->lock(\OCP\Lock\ILockingProvider::LOCK_SHARED);
+            try {
+                if (!$storage->file_exists($internal)) {
+                    // An unmounted disk looks like thousands of deleted files. Keep the index then.
+                    $home = $folder->getStorage()->getId() === $storage->getId() ? $folder->getInternalPath() : '';
+                    if (!$storage->is_dir($home)) { throw new StorageUnavailable('Storage is not available'); }
+                    $storage->getUpdater()->remove($internal);
+                    continue;
+                }
+                $indexed = $storage->getCache()->get($internal);
+                // Update also touches the parent folders, so skip unchanged files.
+                if (!$indexed || (int)$indexed->getSize() !== (int)$storage->filesize($internal)
+                    || (int)$indexed->getStorageMTime() !== (int)$storage->filemtime($internal)) {
+                    $storage->getUpdater()->update($internal);
+                }
+            } finally { $node->unlock(\OCP\Lock\ILockingProvider::LOCK_SHARED); }
+        }
+    }
+
+    /** @return list<File> */
+    private function nodes(object $folder, string $path, ?int $fileId): array {
+        $nodes = [];
+        try {
+            $node = $folder->get($path);
+            if ($node instanceof File) { $nodes[] = $node; }
+        } catch (NotFoundException) {}
+        if ($fileId !== null && ($nodes === [] || (int)$nodes[0]->getId() !== $fileId)) {
+            $node = $folder->getFirstNodeById($fileId);
+            if ($node instanceof File) { $nodes[] = $node; }
+        }
+        return $nodes;
     }
 }

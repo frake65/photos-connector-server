@@ -8,4 +8,6 @@ return ['routes' => [
     ['name' => 'upload#prepare', 'url' => '/api/v1/uploads/prepare', 'verb' => 'POST'],
     ['name' => 'album#inventory', 'url' => '/api/v1/albums/inventory', 'verb' => 'POST'],
     ['name' => 'album#sync', 'url' => '/api/v1/albums/sync', 'verb' => 'POST'],
+    ['name' => 'file_check#index', 'url' => '/admin/files', 'verb' => 'GET'],
+    ['name' => 'file_check#check', 'url' => '/admin/files/check', 'verb' => 'POST'],
 ]];
