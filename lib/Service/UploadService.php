@@ -34,7 +34,7 @@ class UploadService {
                 $alreadyCurrent = InventoryRepository::sameTarget($current, $ticket['target_id']);
                 if (!$sameBase && !$alreadyCurrent) { throw new \InvalidArgumentException('Upload superseded'); }
                 if ($sameBase && $current && (!InventoryRepository::canRetarget($ticket)
-                    || $this->files->exists($user, $current['path']))) {
+                    || ($this->files->exists($user, $current['path']) && !UploadTargetService::replacesOutsideScope($ticket, $current)))) {
                     throw new \InvalidArgumentException('Retarget no longer authorized');
                 }
                 $this->files->withVerifiedFile($user, $path, function (array $actual, int $fileId) use ($target, $asset, $user, $sourceId, $path, $uploadId, $alreadyCurrent): void {

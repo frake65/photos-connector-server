@@ -81,7 +81,7 @@ class InventoryController extends Controller {
         try {
             $result = $this->service->ingestIdempotent(
                 $user->getUID(), $this->request->getParam('source'), $this->request->getParam('assets'),
-                $this->request->getHeader('Idempotency-Key')
+                $this->request->getHeader('Idempotency-Key'), $this->request->getParam('scopeFolder')
             );
             return new JSONResponse($result);
         } catch (\InvalidArgumentException $error) {
