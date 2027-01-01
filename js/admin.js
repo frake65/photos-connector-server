@@ -10,7 +10,7 @@
         const text = JSON.parse(root.dataset.text);
         const body = $('tbody');
         const filter = { status: '', user: '', search: '' };
-        const selected = new Set();
+        const selected = new Map(); // asset ID to status
         let offset = 0;
         let list = null;
         let running = false;
@@ -28,7 +28,7 @@
             box.disabled = running || file.status === 'not_uploaded';
             box.setAttribute('aria-label', format(text.select, { name }));
             box.addEventListener('change', () => {
-                if (box.checked) { selected.add(file.id); } else { selected.delete(file.id); }
+                if (box.checked) { selected.set(file.id, file.status); } else { selected.delete(file.id); }
                 update();
             });
             const cells = [box, element('span', '', name), element('span', '', file.user), element('span', '', size(file.bytes)),
@@ -49,12 +49,20 @@
             return tr;
         }
 
+        /** Entries a cleanup would apply to: the selection, else the whole list if it shows missing files. */
+        function missing() {
+            const ids = Array.from(selected.keys()).filter((id) => selected.get(id) === 'missing');
+            if (selected.size) { return { ids, count: ids.length }; }
+            return { ids, count: list && (filter.status === '' || filter.status === 'missing') ? list.summary.missing : 0 };
+        }
+
         /** Buttons, selection and scope follow from the current state. */
         function update() {
             const count = selected.size || (list ? list.checkable : 0);
             root.querySelectorAll('.apc-run').forEach((button) => { button.disabled = running || count === 0; });
             root.querySelectorAll('.apc-tile, .apc-user, .apc-search').forEach((control) => { control.disabled = running; });
             body.querySelectorAll('input').forEach((box, index) => { box.disabled = running || list.files[index].status === 'not_uploaded'; });
+            $('.apc-cleanup').disabled = running || missing().count === 0;
             $('.apc-stop').hidden = !running;
             $('.apc-progress').hidden = !running;
             $('.apc-scope').textContent = list ? format(selected.size ? text.scopeSelected : text.scopeAll, { count: number.format(count) }) : '';
@@ -113,7 +121,7 @@
         }
 
         async function run(mode) {
-            const ids = Array.from(selected);
+            const ids = Array.from(selected.keys());
             const total = ids.length || list.checkable;
             const progress = $('.apc-progress');
             const message = $('.apc-message');
@@ -147,6 +155,52 @@
             await load();
         }
 
+        async function cleanup(includeTrash) {
+            const { ids, count } = missing();
+            const message = $('.apc-message');
+            const progress = $('.apc-progress');
+            const total = { processed: 0, removed: 0, found: 0, trash: 0, unreachable: 0, busy: 0 };
+            const show = (template) => {
+                const reasons = Object.keys(text.kept).filter((key) => total[key]).map((key) => format(text.kept[key], { count: number.format(total[key]) }));
+                message.textContent = format(template, { removed: number.format(total.removed), kept: number.format(total.processed - total.removed) })
+                    + (reasons.length ? ' (' + reasons.join(', ') + ')' : '');
+            };
+            const step = () => {
+                progress.value = total.processed;
+                message.textContent = format(text.cleanupProgress, { done: number.format(total.processed), total: number.format(count) });
+            };
+            let after = 0;
+            running = true;
+            stop = false;
+            progress.max = count;
+            step();
+            update();
+            try {
+                do {
+                    const body = { user: filter.user, search: filter.search, ids, includeTrash, after };
+                    const result = await request(root.dataset.cleanupUrl, { method: 'POST', body: JSON.stringify(body) });
+                    Object.keys(total).forEach((key) => { total[key] += result[key]; });
+                    after = result.next;
+                    step();
+                } while (after !== null && !stop);
+                show(after === null ? text.cleanupDone : text.cleanupStopped);
+            } catch (error) {
+                show(text.cleanupFailed);
+            }
+            running = false;
+            selected.clear();
+            update();
+            await load();
+        }
+
+        const dialog = $('.apc-dialog');
+        $('.apc-cleanup').addEventListener('click', () => {
+            $('.apc-dialog__question').textContent = format(selected.size ? text.cleanupSelected : text.cleanupAll, { count: number.format(missing().count) });
+            $('.apc-trash').checked = false;
+            dialog.showModal();
+        });
+        $('.apc-cancel').addEventListener('click', () => dialog.close());
+        $('.apc-confirm').addEventListener('click', () => { dialog.close(); cleanup($('.apc-trash').checked); });
         root.querySelectorAll('.apc-tile').forEach((tile) => tile.addEventListener('click', () => change({ status: tile.dataset.status })));
         root.querySelectorAll('.apc-run').forEach((button) => button.addEventListener('click', () => run(button.dataset.mode)));
         $('.apc-stop').addEventListener('click', () => { stop = true; });
@@ -159,7 +213,7 @@
         $('.apc-all').addEventListener('change', (event) => {
             list.files.forEach((file) => {
                 if (file.status === 'not_uploaded') { return; }
-                if (event.target.checked) { selected.add(file.id); } else { selected.delete(file.id); }
+                if (event.target.checked) { selected.set(file.id, file.status); } else { selected.delete(file.id); }
             });
             render();
         });

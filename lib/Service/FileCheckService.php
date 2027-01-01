@@ -21,6 +21,8 @@ class FileCheckService {
     public const MISSING = 'missing';
     /** The check itself could not be completed. */
     public const ERROR = 'error';
+    /** Detail of a missing file that can still be restored from the trash. */
+    public const TRASH = 'trash';
     public const PROBLEMS = [self::OUTDATED, self::CHANGED, self::MISSING, self::ERROR];
 
     /** Presence and size, from Nextcloud's file index. */
@@ -32,6 +34,8 @@ class FileCheckService {
     public const MODES = [self::QUICK, self::FULL, self::RESCAN];
 
     private const CHUNK = 200;
+    /** A client may still be working with upload tickets this young. */
+    private const IMPORT_SECONDS = 3600;
 
     public function __construct(
         private FileCheckRepository $checks,
@@ -67,6 +71,45 @@ class FileCheckService {
             }
         } while (count($rows) === self::CHUNK);
         return ['processed' => $processed, 'repaired' => $repaired, 'counts' => $counts, 'next' => null];
+    }
+
+    /**
+     * Remove the database entries of files that are really gone. Each file is
+     * rescanned first; entries of files that turn up again, cannot be reached,
+     * lie in the trash (unless included) or take part in a recent import stay.
+     * Never touches a file.
+     *
+     * @param ?callable(array, string): void $onResult receives row and outcome
+     * @return array{processed: int, removed: int, found: int, trash: int, unreachable: int, busy: int, next: ?int}
+     */
+    public function cleanup(FileCheckFilter $filter, bool $includeTrash = false, bool $dryRun = false, int $after = 0, ?float $seconds = null, ?callable $onResult = null): array {
+        $filter = new FileCheckFilter($filter->user, $filter->source, self::MISSING, $filter->search, $filter->assetIds);
+        $started = microtime(true);
+        $result = ['processed' => 0, 'removed' => 0, 'found' => 0, 'trash' => 0, 'unreachable' => 0, 'busy' => 0, 'next' => null];
+        do {
+            $rows = $this->checks->after($filter, $after, self::CHUNK);
+            foreach ($rows as $row) {
+                if ($result['processed'] > 0 && $seconds !== null && microtime(true) - $started >= $seconds) {
+                    return ['next' => $after] + $result;
+                }
+                // A dry run only reads, so it neither refreshes the index nor corrects references.
+                $check = $this->check($row, $dryRun ? self::FULL : self::RESCAN);
+                $outcome = match (true) {
+                    $check['status'] === self::ERROR => 'unreachable',
+                    $check['status'] !== self::MISSING => 'found',
+                    $check['detail'] === self::TRASH && !$includeTrash => 'trash',
+                    $this->checks->recentImport($row, self::IMPORT_SECONDS) => 'busy',
+                    $dryRun => 'removed',
+                    default => $this->checks->forget($this->inventory, $row, self::IMPORT_SECONDS,
+                        fn (string $path): bool => $this->files->exists((string)$row['user_id'], $path)) ? 'removed' : 'busy',
+                };
+                $result['processed']++;
+                $result[$outcome]++;
+                $after = (int)$row['id'];
+                if ($onResult !== null) { $onResult($row, $outcome); }
+            }
+        } while (count($rows) === self::CHUNK);
+        return $result;
     }
 
     /** @return array{status: string, detail: ?string, foundPath: ?string, repaired: bool} */
@@ -125,7 +168,14 @@ class FileCheckService {
             if ($candidate['fileId'] !== $fileId || $row['nextcloud_path'] !== $path) { return [self::OUTDATED, 'file_id', $candidate]; }
             return [self::OK, null, null];
         }
-        if ($candidates === []) { return [self::MISSING, null, null]; }
+        if ($candidates === []) {
+            return match ($fileId === null ? null : $this->files->remains($fileId)) {
+                null => [self::MISSING, null, null],
+                'trash' => [self::MISSING, self::TRASH, null],
+                // Known to Nextcloud but out of reach: not proof of a deletion.
+                default => [self::ERROR, 'not_reachable', null],
+            };
+        }
         return [self::CHANGED, null, $candidates[0]['path'] === $path ? null : $candidates[0]];
     }
 

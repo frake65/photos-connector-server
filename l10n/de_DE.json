@@ -89,7 +89,27 @@
         "The assigned Nextcloud album no longer exists.": "Das zugeordnete Nextcloud-Album existiert nicht mehr.",
         "Creating the Nextcloud album was interrupted. This is only reported, because a repair could create a second album.": "Das Anlegen des Nextcloud-Albums wurde unterbrochen. Das wird nur gemeldet, weil eine Reparatur ein zweites Album anlegen könnte.",
         "The album was transferred but never synced with Nextcloud. Sync it from the app.": "Das Album wurde übertragen, aber nie mit Nextcloud abgeglichen. Der Abgleich erfolgt in der App.",
-        "Rescan the files first if files were moved or restored. Photos removed from an album in Apple Photos are not detected.": "Wurden Dateien verschoben oder wiederhergestellt, zuerst die Dateien neu scannen. In Apple Fotos aus einem Album entfernte Fotos werden nicht erkannt."
+        "Rescan the files first if files were moved or restored. Photos removed from an album in Apple Photos are not detected.": "Wurden Dateien verschoben oder wiederhergestellt, zuerst die Dateien neu scannen. In Apple Fotos aus einem Album entfernte Fotos werden nicht erkannt.",
+        "The file still exists in Nextcloud, but the account cannot reach it, for example because a storage is not connected.": "Die Datei existiert in Nextcloud noch, ist für das Konto aber nicht erreichbar, zum Beispiel weil ein Speicher nicht verbunden ist.",
+        "The file is in the trash.": "Die Datei liegt im Papierkorb.",
+        "Remove the selected entries with status “Missing” ({count}) from the database?": "Ausgewählte Einträge mit Status „Fehlt“ ({count}) aus der Datenbank entfernen?",
+        "Remove all entries with status “Missing” in this list ({count}) from the database?": "Alle Einträge mit Status „Fehlt“ dieser Liste ({count}) aus der Datenbank entfernen?",
+        "{done} of {total} entries processed": "{done} von {total} Einträgen bearbeitet",
+        "Done. Removed: {removed}, kept: {kept}": "Fertig. Entfernt: {removed}, behalten: {kept}",
+        "Stopped. Removed: {removed}, kept: {kept}": "Angehalten. Entfernt: {removed}, behalten: {kept}",
+        "The request failed. Removed: {removed}, kept: {kept}": "Die Anfrage ist fehlgeschlagen. Entfernt: {removed}, behalten: {kept}",
+        "file found again: {count}": "Datei wiedergefunden: {count}",
+        "in the trash: {count}": "im Papierkorb: {count}",
+        "could not be checked: {count}": "nicht prüfbar: {count}",
+        "part of an import within the last hour: {count}": "Teil eines Imports der letzten Stunde: {count}",
+        "Removes the database entries of missing files.": "Entfernt die Datenbankeinträge fehlender Dateien.",
+        "Clean up missing": "Fehlende bereinigen",
+        "Clean up missing files": "Fehlende Dateien bereinigen",
+        "Each file is searched for again first. Only database entries are removed, including the album memberships stored for them. This cannot be undone.": "Jede Datei wird vorher noch einmal gesucht. Entfernt werden nur Datenbankeinträge samt der dazu gespeicherten Albumzuordnungen. Das lässt sich nicht rückgängig machen.",
+        "Photos that are still in the photo library are uploaded again when they are part of a later import.": "Fotos, die noch in der Fotomediathek sind, werden erneut hochgeladen, wenn sie Teil eines späteren Imports sind.",
+        "Also remove entries of files in the trash": "Auch Einträge von Dateien im Papierkorb entfernen",
+        "Cancel": "Abbrechen",
+        "Remove entries": "Einträge entfernen"
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

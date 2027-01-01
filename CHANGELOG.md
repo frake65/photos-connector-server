@@ -19,6 +19,13 @@ app; companion macOS changes below are provided for context.
   `album:repair`: compare the transferred albums with Nextcloud Photos, show
   missing albums, missing photos and entries of replaced files, and repair the
   selected albums. Nothing is repaired without an explicit selection.
+- Clean up missing files: removes their database entries after searching for
+  each file again, from the administration page (with confirmation) or with
+  `apple-photos-connector:files:cleanup` (`--dry-run`, `--include-trash`,
+  `--force`). Files that turn up again, cannot be reached, lie in the trash or
+  belong to an import of the last hour are kept (app version 0.9.4).
+- The check tells files in the trash, and files that exist but cannot be
+  reached by the account, from deleted files.
 - Migration adds the table `apc_file_checks` (app version 0.9.3).
 
 ### Fixed

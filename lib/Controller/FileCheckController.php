@@ -53,6 +53,19 @@ class FileCheckController extends Controller {
         }
     }
 
+    /** Remove entries of missing files; the service verifies each one again. */
+    public function cleanup(): JSONResponse {
+        try {
+            $filter = $this->filter();
+            $includeTrash = $this->request->getParam('includeTrash') ?? false;
+            if (!is_bool($includeTrash)) { throw new \InvalidArgumentException('includeTrash must be a boolean'); }
+            set_time_limit(0);
+            return new JSONResponse($this->service->cleanup($filter, $includeTrash, false, max(0, (int)$this->request->getParam('after')), self::SECONDS));
+        } catch (\InvalidArgumentException $error) {
+            return new JSONResponse(['error' => $error->getMessage()], 400);
+        }
+    }
+
     private function filter(): FileCheckFilter {
         return FileCheckFilter::from($this->request->getParam('user'), null, $this->request->getParam('status'),
             $this->request->getParam('search'), $this->request->getParam('ids'));

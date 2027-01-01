@@ -8,6 +8,8 @@ use OCA\ApplePhotosConnector\Service\{FileCheckFilter,FileCheckService,StorageUn
 final class CheckFiles extends TestFiles {
     public array $refreshed = [];
     public ?Throwable $failure = null;
+    public array $remains = [];
+    public function remains(int $fileId): ?string { return $this->remains[$fileId] ?? null; }
     public function refreshIndex(string $user, string $path, ?int $fileId): void { $this->refreshed[] = $path; }
     public function candidates(string $user, string $path, ?int $fileId): array {
         if ($this->failure) { throw $this->failure; }
@@ -144,4 +146,72 @@ function fileIndexRefreshScenarios(): void {
     $storage->root = false;
     try { $locator->refreshIndex('u', 'a.jpg', 1); throw new LogicException('Missing storage ignored'); } catch (StorageUnavailable) {}
     check(count($storage->calls) === 2 && $node->locks === 0, 'FI3: an unavailable storage never clears the index and releases the lock');
+}
+
+/** Cleanup removes what is provably gone, and nothing else. */
+function fileCleanupScenarios(): void {
+    $make = function (): array {
+        $f = new RetargetFixture();
+        $files = new CheckFiles();
+        $repo = new FileCheckRepository(new TestHarness\Connection($f->pdo));
+        $service = new FileCheckService($repo, $f->repo, $files);
+        $service->run(new FileCheckFilter(), FileCheckService::QUICK);
+        return [$f, $files, $repo, $service];
+    };
+    $all = new FileCheckFilter();
+    $count = fn (RetargetFixture $f, string $table): int => (int)$f->pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn();
+    $tables = ['apc_assets', 'apc_uploads', 'apc_upload_targets', 'apc_content_targets', 'apc_content_identities', 'apc_file_checks', 'apc_album_memberships'];
+
+    [$f, $files, $repo, $service] = $make();
+    $f->pdo->exec("INSERT INTO apc_album_memberships (user_id,source_id,album_id,asset_id,first_seen_at,last_seen_at) VALUES ('retarget','{$f->source['sourceId']}',1,{$f->old['asset_id']},'now','now')");
+    check($service->cleanup($all, dryRun: true)['removed'] === 1 && $count($f, 'apc_assets') === 1, 'FX1: a dry run removes nothing');
+    check($service->cleanup($all)['removed'] === 1 && array_sum(array_map(fn (string $table): int => $count($f, $table), $tables)) === 0, 'FX2: every row of a deleted file is removed');
+    check($count($f, 'apc_sources') === 1 && $count($f, 'apc_import_runs') > 0, 'FX3: the library and its import history stay');
+    $f->files->files = [];
+    $run = $f->scan();
+    check($run['assets'][0]['state'] === 'new' && $f->reserve($run)['state'] === 'missing', 'FX4: a later import treats the photo as new');
+
+    [$f, $files, $repo, $service] = $make();
+    $files->files = ['Moved/away.jpg' => 100];
+    $result = $service->cleanup($all);
+    check($result['found'] === 1 && $result['removed'] === 0 && $f->current()['path'] === 'Moved/away.jpg', 'FX5: a file that turned up again is relinked, not removed');
+
+    foreach ([['trash', 'trash'], ['elsewhere', 'unreachable']] as [$place, $outcome]) {
+        [$f, $files, $repo, $service] = $make();
+        $files->remains = [100 => $place];
+        check($service->cleanup($all)[$outcome] === 1 && $count($f, 'apc_assets') === 1, "FX6: an entry is kept while its file is: $outcome");
+        $result = $service->cleanup($all, includeTrash: true);
+        check($result['removed'] === ($place === 'trash' ? 1 : 0), "FX7: only the trash can be included: $outcome");
+    }
+    [$f, $files, $repo, $service] = $make();
+    $files->failure = new StorageUnavailable('gone');
+    check($service->cleanup($all)['unreachable'] === 1 && $count($f, 'apc_assets') === 1, 'FX8: an unavailable storage keeps the entry');
+
+    [$f, $files, $repo, $service] = $make();
+    $f->missing();
+    $f->scan();
+    check($service->cleanup($all)['busy'] === 1 && $count($f, 'apc_assets') === 1, 'FX9: an entry of a running import is kept');
+    $f->pdo->exec("UPDATE apc_uploads SET created_at='2026-01-01T00:00:00Z'");
+    check($service->cleanup($all)['removed'] === 1, 'FX10: an abandoned import does not block the cleanup');
+
+    // Shared target: the entry of the other library keeps its mapping until it is cleaned up itself.
+    [$f, $files, $repo, $service] = $make();
+    $f->pdo->exec("INSERT INTO apc_assets (user_id,source_id,local_identifier,filename,media_type,first_seen_at,last_seen_at,current_upload_target_id,nextcloud_file_id,nextcloud_path) VALUES ('retarget','c50e8400-e29b-41d4-a716-446655440000','shared','s.jpg','image','now','now',{$f->old['id']},100,'{$f->old['path']}')");
+    $shared = (int)$f->pdo->lastInsertId();
+    $service->cleanup(new FileCheckFilter(assetIds: [(int)$f->old['asset_id']]));
+    check($count($f, 'apc_assets') === 1 && $count($f, 'apc_upload_targets') === 1 && $count($f, 'apc_content_targets') === 1, 'FX11: a target another entry uses stays');
+    $service->run($all, FileCheckService::QUICK);
+    $service->cleanup(new FileCheckFilter(assetIds: [$shared]));
+    check($count($f, 'apc_assets') + $count($f, 'apc_upload_targets') + $count($f, 'apc_content_identities') === 0, 'FX12: the last user of a target removes it');
+
+    // An older copy still exists: its evidence lets the next import reuse it.
+    [$f, $files, $repo, $service] = $make();
+    $f->missing(); $run = $f->scan(); $new = $f->reserve($run); $f->files->files[$new['path']] = 200; $f->ack($run, $new['path']);
+    $files->files = [$f->old['path'] => 300];
+    $service->run($all, FileCheckService::QUICK);
+    check($service->cleanup($all)['removed'] === 1 && $count($f, 'apc_upload_targets') === 1, 'FX13: the target of a file that still exists stays');
+    $f->files->files = $files->files;
+    usleep(1000);
+    $run = $f->scan();
+    check($f->reserve($run)['state'] === 'contentAlreadyPresent', 'FX14: the next import reuses that file instead of uploading a duplicate');
 }

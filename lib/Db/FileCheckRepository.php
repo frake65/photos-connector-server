@@ -97,6 +97,66 @@ class FileCheckRepository {
         });
     }
 
+    /** Whether a recent inventory asked the client to upload this asset and has no answer yet. */
+    public function recentImport(array $row, int $seconds): bool {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('created_at')->from('apc_uploads')->where(
+            $qb->expr()->eq('asset_id', $this->parameter($qb, (int)$row['id'])),
+            $qb->expr()->eq('status', $this->parameter($qb, 'pending'))
+        );
+        foreach ($this->fetch($qb) as $ticket) {
+            if ((new \DateTimeImmutable((string)$ticket['created_at'], new \DateTimeZone('UTC')))->getTimestamp() > time() - $seconds) { return true; }
+        }
+        return false;
+    }
+
+    /**
+     * Forget an asset whose file is gone, with its album memberships, tickets
+     * and upload targets. Targets of files that still exist, and targets other
+     * assets use, stay: they let a later import recognize identical content.
+     *
+     * @param callable(string): bool $exists
+     * @return bool false when the mapping changed or an import started meanwhile
+     */
+    public function forget(InventoryRepository $inventory, array $row, int $importSeconds, callable $exists): bool {
+        $assetId = (int)$row['id'];
+        $targetId = (int)$row['target_id'];
+        $user = (string)$row['user_id'];
+        $source = (string)$row['source_id'];
+        return $inventory->transaction(function () use ($inventory, $row, $importSeconds, $exists, $assetId, $targetId, $user, $source): bool {
+            $sources = array_unique([$source, (string)$row['target_source_id']]);
+            sort($sources);
+            foreach ($sources as $locked) { $inventory->lockSource($user, $locked); }
+            if (!in_array($assetId, $this->assetsOf($user, $targetId), true) || $this->recentImport($row, $importSeconds)) { return false; }
+            $targets = array_column($inventory->getTargetsForAsset($user, $source, $assetId), 'path', 'id');
+            $targets[$targetId] = (string)$row['path'];
+            $this->delete('apc_assets', 'id', $assetId);
+            foreach (['apc_file_checks', 'apc_album_memberships', 'apc_uploads'] as $table) { $this->delete($table, 'asset_id', $assetId); }
+            foreach ($targets as $id => $path) {
+                if ($this->assetsOf($user, (int)$id) !== [] || $exists((string)$path)) { continue; }
+                $contents = $this->column('apc_content_targets', 'content_id', 'upload_target_id', (int)$id);
+                $this->delete('apc_content_targets', 'upload_target_id', (int)$id);
+                $this->delete('apc_upload_targets', 'id', (int)$id);
+                foreach ($contents as $content) {
+                    if ($this->column('apc_content_targets', 'id', 'content_id', $content) === []) { $this->delete('apc_content_identities', 'id', $content); }
+                }
+            }
+            return true;
+        });
+    }
+
+    private function delete(string $table, string $column, int $value): void {
+        $qb = $this->db->getQueryBuilder();
+        $qb->delete($table)->where($qb->expr()->eq($column, $this->parameter($qb, $value)))->executeStatement();
+    }
+
+    /** @return list<int> */
+    private function column(string $table, string $select, string $column, int $value): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select($select)->from($table)->where($qb->expr()->eq($column, $this->parameter($qb, $value)));
+        return array_map(intval(...), array_column($this->fetch($qb), $select));
+    }
+
     /** @return list<int> */
     private function assetsOf(string $user, int $targetId): array {
         $qb = $this->db->getQueryBuilder();

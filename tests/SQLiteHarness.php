@@ -44,6 +44,9 @@ namespace OCP\Migration {
     interface IOutput {}
     class SimpleMigrationStep {}
 }
+namespace OCP\Files\Cache {
+    interface IFileAccess {}
+}
 namespace OCP\Files {
     interface IRootFolder {}
     interface File {}
@@ -95,6 +98,7 @@ namespace TestHarness {
         public function select(string ...$columns): self { $this->operation = 'select'; $this->columns=implode(',', $columns) ?: '*'; return $this; }
         public function from(string $table, ?string $alias = null): self { $this->table = $table . ($alias ? ' ' . $alias : ''); return $this; }
         public function insert(string $table): self { $this->operation = 'insert'; $this->table = $table; return $this; }
+        public function delete(string $table): self { $this->operation = 'delete'; $this->table = $table; return $this; }
         public function update(string $table): self { $this->operation = 'update'; $this->table = $table; return $this; }
         public function values(array $values): self { $this->values = $values; return $this; }
         public function set(string $key, string $value): self { $this->values[$key] = $value; return $this; }
@@ -134,6 +138,7 @@ namespace TestHarness {
             $sql = match ($this->operation) {
                 'select' => 'SELECT ' . ($this->columns ?? '*') . ' FROM ' . $this->table . ($this->joins ? ' ' . implode(' ', $this->joins) : ''),
                 'insert' => 'INSERT INTO ' . $this->table . ' (' . implode(',', array_keys($this->values)) . ') VALUES (' . implode(',', $this->values) . ')',
+                'delete' => 'DELETE FROM ' . $this->table,
                 'update' => 'UPDATE ' . $this->table . ' SET ' . implode(',', array_map(fn ($key) => "$key = " . $this->values[$key], array_keys($this->values))),
             };
             if ($this->where) { $sql .= ' WHERE ' . implode(' AND ', $this->where); }

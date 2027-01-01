@@ -24,6 +24,8 @@ $text = [
         'locked' => $l->t('The file is in use. Please try again later.'),
         'user_missing' => $l->t('The account no longer exists.'),
         'storage_unavailable' => $l->t('The storage is not available.'),
+        'not_reachable' => $l->t('The file still exists in Nextcloud, but the account cannot reach it, for example because a storage is not connected.'),
+        'trash' => $l->t('The file is in the trash.'),
         'unreadable' => $l->t('The file could not be read. See the Nextcloud log and server permissions.'),
     ],
     'all' => $l->t('All files'),
@@ -36,6 +38,18 @@ $text = [
     'finished' => $l->t('Done. Checked: {done}, references corrected: {repaired}, problems: {problems}'),
     'stopped' => $l->t('Stopped: {done} of {total} files checked. The results so far are saved.'),
     'failed' => $l->t('The request failed after {done} files. Results so far are saved. For very large files use the occ command instead.'),
+    'cleanupSelected' => $l->t('Remove the selected entries with status “Missing” ({count}) from the database?'),
+    'cleanupAll' => $l->t('Remove all entries with status “Missing” in this list ({count}) from the database?'),
+    'cleanupProgress' => $l->t('{done} of {total} entries processed'),
+    'cleanupDone' => $l->t('Done. Removed: {removed}, kept: {kept}'),
+    'cleanupStopped' => $l->t('Stopped. Removed: {removed}, kept: {kept}'),
+    'cleanupFailed' => $l->t('The request failed. Removed: {removed}, kept: {kept}'),
+    'kept' => [
+        'found' => $l->t('file found again: {count}'),
+        'trash' => $l->t('in the trash: {count}'),
+        'unreachable' => $l->t('could not be checked: {count}'),
+        'busy' => $l->t('part of an import within the last hour: {count}'),
+    ],
     'loadFailed' => $l->t('The list could not be loaded.'),
     'empty' => $l->t('No files in this list.'),
     'page' => $l->t('{from}–{to} of {total}'),
@@ -80,6 +94,7 @@ $albumText = [
 </div>
 <div id="apc-files" class="section apc-panel" role="tabpanel" aria-labelledby="apc-tab-files"
     data-list-url="<?php p($_['listUrl']); ?>"
+    data-cleanup-url="<?php p($_['cleanupUrl']); ?>"
     data-check-url="<?php p($_['checkUrl']); ?>"
     data-text="<?php p(json_encode($text, JSON_THROW_ON_ERROR)); ?>">
     <h2><?php p($l->t('Check imported files')); ?></h2>
@@ -112,9 +127,21 @@ $albumText = [
         <button type="button" class="apc-run" data-mode="quick" title="<?php p($l->t('Checks presence and size only.')); ?>"><?php p($l->t('Quick check')); ?></button>
         <button type="button" class="apc-run" data-mode="full" title="<?php p($l->t('Reads every file and compares its checksum with the original.')); ?>"><?php p($l->t('Check content')); ?></button>
         <button type="button" class="apc-run primary" data-mode="rescan" title="<?php p($l->t('Reads the files from storage again, checks their content and corrects outdated references.')); ?>"><?php p($l->t('Rescan')); ?></button>
+        <button type="button" class="apc-cleanup" disabled title="<?php p($l->t('Removes the database entries of missing files.')); ?>"><?php p($l->t('Clean up missing')); ?></button>
         <button type="button" class="apc-stop" hidden><?php p($l->t('Stop')); ?></button>
         <span class="apc-scope"></span>
     </div>
+    <dialog class="apc-dialog" aria-labelledby="apc-dialog-title">
+        <h3 id="apc-dialog-title"><?php p($l->t('Clean up missing files')); ?></h3>
+        <p class="apc-dialog__question"></p>
+        <p><?php p($l->t('Each file is searched for again first. Only database entries are removed, including the album memberships stored for them. This cannot be undone.')); ?></p>
+        <p><?php p($l->t('Photos that are still in the photo library are uploaded again when they are part of a later import.')); ?></p>
+        <label><input type="checkbox" class="apc-trash"> <?php p($l->t('Also remove entries of files in the trash')); ?></label>
+        <div class="apc-actions">
+            <button type="button" class="apc-cancel"><?php p($l->t('Cancel')); ?></button>
+            <button type="button" class="apc-confirm primary"><?php p($l->t('Remove entries')); ?></button>
+        </div>
+    </dialog>
     <progress class="apc-progress" max="1" value="0" hidden></progress>
     <p class="apc-message" role="status" aria-live="polite"></p>
 
@@ -143,6 +170,7 @@ $albumText = [
             <li><strong><?php p($l->t('Quick check')); ?>:</strong> <?php p($l->t('Checks presence and size only.')); ?></li>
             <li><strong><?php p($l->t('Check content')); ?>:</strong> <?php p($l->t('Reads every file and compares its checksum with the original.')); ?></li>
             <li><strong><?php p($l->t('Rescan')); ?>:</strong> <?php p($l->t('Reads the files from storage again, checks their content and corrects outdated references.')); ?></li>
+            <li><strong><?php p($l->t('Clean up missing')); ?>:</strong> <?php p($l->t('Removes the database entries of missing files.')); ?></li>
             <li><strong><?php p($statuses['outdated']); ?>:</strong> <?php p($l->t('The original still exists, but was moved, renamed or restored. Rescan corrects this.')); ?></li>
             <li><strong><?php p($statuses['changed']); ?>:</strong> <?php p($l->t('The file no longer matches the imported original, for example because it was edited. It is only reported.')); ?></li>
             <li><strong><?php p($statuses['missing']); ?>:</strong> <?php p($l->t('The file no longer exists. The next import uploads it again if it is still in the photo library.')); ?></li>
