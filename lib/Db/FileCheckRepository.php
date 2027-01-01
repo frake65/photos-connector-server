@@ -41,6 +41,25 @@ class FileCheckRepository {
         return $this->fetch($qb);
     }
 
+    /** Assets that were never uploaded and in no import since $before, after a cursor. */
+    public function abandoned(FileCheckFilter $filter, string $before, int $assetId, int $limit): array {
+        $qb = $this->abandonedQuery($filter, $before, $assetId);
+        $this->columns($qb)->orderBy('a.id', 'ASC')->setMaxResults($limit);
+        return $this->fetch($qb);
+    }
+
+    public function countAbandoned(FileCheckFilter $filter, string $before): int {
+        $qb = $this->abandonedQuery($filter, $before, 0);
+        $qb->selectAlias($qb->func()->count('*'), 'amount');
+        return (int)($this->fetch($qb)[0]['amount'] ?? 0);
+    }
+
+    private function abandonedQuery(FileCheckFilter $filter, string $before, int $afterId): mixed {
+        $filter = new FileCheckFilter($filter->user, $filter->source, FileCheckFilter::NOT_UPLOADED, $filter->search, $filter->assetIds);
+        $qb = $this->query($filter, false, $afterId);
+        return $qb->andWhere($qb->expr()->lt('a.last_seen_at', $this->parameter($qb, $before)), $qb->expr()->isNull('a.nextcloud_file_id'));
+    }
+
     /** @return list<string> */
     public function users(): array {
         $qb = $this->db->getQueryBuilder();
@@ -130,19 +149,42 @@ class FileCheckRepository {
             if (!in_array($assetId, $this->assetsOf($user, $targetId), true) || $this->recentImport($row, $importSeconds)) { return false; }
             $targets = array_column($inventory->getTargetsForAsset($user, $source, $assetId), 'path', 'id');
             $targets[$targetId] = (string)$row['path'];
-            $this->delete('apc_assets', 'id', $assetId);
-            foreach (['apc_file_checks', 'apc_album_memberships', 'apc_uploads'] as $table) { $this->delete($table, 'asset_id', $assetId); }
-            foreach ($targets as $id => $path) {
-                if ($this->assetsOf($user, (int)$id) !== [] || $exists((string)$path)) { continue; }
-                $contents = $this->column('apc_content_targets', 'content_id', 'upload_target_id', (int)$id);
-                $this->delete('apc_content_targets', 'upload_target_id', (int)$id);
-                $this->delete('apc_upload_targets', 'id', (int)$id);
-                foreach ($contents as $content) {
-                    if ($this->column('apc_content_targets', 'id', 'content_id', $content) === []) { $this->delete('apc_content_identities', 'id', $content); }
-                }
-            }
+            $this->deleteAsset($user, $assetId, $targets, $exists);
             return true;
         });
+    }
+
+    /**
+     * Forget an asset that was never uploaded, with its reservations.
+     *
+     * @param callable(string): bool $exists
+     * @return bool false when an import included the asset meanwhile
+     */
+    public function forgetAbandoned(InventoryRepository $inventory, array $row, string $before, callable $exists): bool {
+        $assetId = (int)$row['id'];
+        $user = (string)$row['user_id'];
+        $source = (string)$row['source_id'];
+        return $inventory->transaction(function () use ($inventory, $before, $exists, $assetId, $user, $source): bool {
+            $inventory->lockSource($user, $source);
+            if ($this->abandoned(new FileCheckFilter(assetIds: [$assetId]), $before, 0, 1) === []) { return false; }
+            $this->deleteAsset($user, $assetId, array_column($inventory->getTargetsForAsset($user, $source, $assetId), 'path', 'id'), $exists);
+            return true;
+        });
+    }
+
+    /** @param array<int, string> $targets paths by target ID */
+    private function deleteAsset(string $user, int $assetId, array $targets, callable $exists): void {
+        $this->delete('apc_assets', 'id', $assetId);
+        foreach (['apc_file_checks', 'apc_album_memberships', 'apc_uploads'] as $table) { $this->delete($table, 'asset_id', $assetId); }
+        foreach ($targets as $id => $path) {
+            if ($this->assetsOf($user, (int)$id) !== [] || $exists((string)$path)) { continue; }
+            $contents = $this->column('apc_content_targets', 'content_id', 'upload_target_id', (int)$id);
+            $this->delete('apc_content_targets', 'upload_target_id', (int)$id);
+            $this->delete('apc_upload_targets', 'id', (int)$id);
+            foreach ($contents as $content) {
+                if ($this->column('apc_content_targets', 'id', 'content_id', $content) === []) { $this->delete('apc_content_identities', 'id', $content); }
+            }
+        }
     }
 
     private function delete(string $table, string $column, int $value): void {

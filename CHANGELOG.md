@@ -24,6 +24,9 @@ app; companion macOS changes below are provided for context.
   `apple-photos-connector:files:cleanup` (`--dry-run`, `--include-trash`,
   `--force`). Files that turn up again, cannot be reached, lie in the trash or
   belong to an import of the last hour are kept (app version 0.9.4).
+- The cleanup can also remove entries with status "Not uploaded" that have not
+  been part of an import for 30 days and have no file in Nextcloud
+  (`files:cleanup --not-uploaded`).
 - The check tells files in the trash, and files that exist but cannot be
   reached by the account, from deleted files.
 - Migration adds the table `apc_file_checks` (app version 0.9.3).

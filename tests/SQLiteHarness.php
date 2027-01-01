@@ -103,6 +103,7 @@ namespace TestHarness {
         public function values(array $values): self { $this->values = $values; return $this; }
         public function set(string $key, string $value): self { $this->values[$key] = $value; return $this; }
         public function where(string ...$where): self { $this->where = $where; return $this; }
+        public function andWhere(string ...$where): self { $this->where = [...$this->where, ...$where]; return $this; }
         public function orderBy(string $column, string $direction = 'ASC'): self { $this->order = " ORDER BY $column $direction"; return $this; }
         public function selectAlias(string $select, string $alias): self {
             $column = "$select AS $alias";
@@ -119,6 +120,7 @@ namespace TestHarness {
         public function andX(string ...$where): string { return '(' . implode(' AND ', $where) . ')'; }
         public function neq(string $key, string $parameter): string { return "$key <> $parameter"; }
         public function gt(string $key, string $parameter): string { return "$key > $parameter"; }
+        public function lt(string $key, string $parameter): string { return "$key < $parameter"; }
         public function in(string $key, string $parameters): string { return "$key IN $parameters"; }
         public function isNull(string $key): string { return "$key IS NULL"; }
         public function iLike(string $key, string $parameter): string { return "$key LIKE $parameter ESCAPE '\\'"; }

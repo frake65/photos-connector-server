@@ -128,13 +128,14 @@ eines Kontos nicht eingehängt, bleibt der Dateiindex unverändert.
 ### Fehlende Einträge bereinigen
 
 Einträge mit Status `missing` bleiben dauerhaft in der Datenbank, bis sie neu
-importiert oder bereinigt werden. **Fehlende bereinigen** entfernt sie samt
+importiert oder bereinigt werden. **Bereinigen** entfernt sie samt
 gespeicherter Albumzuordnungen, Upload-Aufträge und Upload-Ziele. Dateien werden
 nie gelöscht.
 
 ```sh
 php occ apple-photos-connector:files:cleanup --dry-run
 php occ apple-photos-connector:files:cleanup [--user USER] [--source UUID] [--asset ID] [--include-trash] [--force]
+php occ apple-photos-connector:files:cleanup --not-uploaded [--dry-run] [--user USER] [--source UUID] [--asset ID] [--force]
 ```
 
 Jede Datei wird vorher neu gescannt. Einträge bleiben erhalten, wenn die Datei
@@ -145,6 +146,11 @@ wenn ein Import der letzten Stunde sie noch hochladen könnte.
 Bereinigen verhindert keinen erneuten Import: Ist das Foto noch in der
 Fotomediathek und Teil eines späteren Imports, wird es wieder hochgeladen, genau
 wie ohne Bereinigung.
+
+`--not-uploaded`, in der Oberfläche **Bereinigen** in der Liste „Nicht
+hochgeladen“, entfernt stattdessen Einträge, deren Upload nie bestätigt wurde
+und die seit 30 Tagen in keinem Import vorkamen. Liegt an einem für sie
+reservierten Pfad doch eine Datei, bleibt der Eintrag erhalten.
 
 ### Alben prüfen und reparieren
 

@@ -214,4 +214,26 @@ function fileCleanupScenarios(): void {
     usleep(1000);
     $run = $f->scan();
     check($f->reserve($run)['state'] === 'contentAlreadyPresent', 'FX14: the next import reuses that file instead of uploading a duplicate');
+
+    // Announced, reserved, never confirmed: only abandoned after 30 days without an import.
+    $f = new RetargetFixture();
+    $files = new CheckFiles();
+    $files->files = $f->files->files;
+    $repo = new FileCheckRepository(new TestHarness\Connection($f->pdo));
+    $service = new FileCheckService($repo, $f->repo, $files);
+    $uploaded = (int)$f->old['asset_id'];
+    $run = $f->inventory->ingest($f->user, $f->source, [['localIdentifier' => 'late', 'filename' => 'late.jpg', 'mediaType' => 'image']]);
+    $path = $f->prepare->prepare($f->user, $f->source['sourceId'], $run['runId'], $run['assets'][0]['upload']['uploadId'], 4, hash('sha256', 'late'))['path'];
+    check($service->countAbandoned($all) === 0 && $service->cleanupAbandoned($all)['processed'] === 0, 'FA1: a recently imported entry is not abandoned');
+    $seen = fn (string $age) => $f->pdo->exec("UPDATE apc_assets SET last_seen_at='" . gmdate('Y-m-d\TH:i:s.000000\Z', strtotime($age)) . "'");
+    $seen('-29 days');
+    check($service->countAbandoned($all) === 0, 'FA2: 29 days are not enough');
+    $seen('-31 days');
+    check($service->countAbandoned($all) === 1 && $service->cleanupAbandoned($all, true)['removed'] === 1 && $count($f, 'apc_assets') === 2, 'FA3: a dry run removes nothing');
+    $files->files[$path] = 400;
+    check($service->cleanupAbandoned($all)['found'] === 1 && $count($f, 'apc_assets') === 2, 'FA4: an unconfirmed but existing upload keeps its entry');
+    unset($files->files[$path]);
+    check($service->cleanup($all)['processed'] === 0 && $service->cleanupAbandoned($all)['removed'] === 1, 'FA5: only the cleanup of abandoned uploads removes the entry');
+    check($repo->summary($all)['not_uploaded'] === 0 && $f->repo->asset($f->user, $f->source['sourceId'], $uploaded) !== null
+        && $count($f, 'apc_upload_targets') === 1 && $count($f, 'apc_content_identities') === 1, 'FA6: its reservation is gone, uploaded photos stay however old they are');
 }

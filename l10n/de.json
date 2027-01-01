@@ -1,5 +1,11 @@
 {
     "translations": {
+        "Remove the entries in this list that were never uploaded and have not been part of an import for 30 days ({count}) from the database?": "Die Einträge dieser Liste, die nie hochgeladen wurden und seit 30 Tagen in keinem Import vorkamen ({count}), aus der Datenbank entfernen?",
+        "Removes the database entries of missing files, or in the list “Not uploaded” those of abandoned uploads.": "Entfernt die Datenbankeinträge fehlender Dateien, in der Liste „Nicht hochgeladen“ die Einträge aufgegebener Uploads.",
+        "Clean up": "Bereinigen",
+        "Clean up database entries": "Datenbankeinträge bereinigen",
+        "Nextcloud is searched for each file again first. Only database entries are removed, including the album memberships stored for them. This cannot be undone.": "Jede Datei wird vorher noch einmal in Nextcloud gesucht. Entfernt werden nur Datenbankeinträge, auch die dazu gespeicherten Albumzuordnungen. Das lässt sich nicht rückgängig machen.",
+        "The app announced the photo, but its upload was never confirmed. The next import that includes it catches up. Entries without an import for 30 days can be cleaned up.": "Die App hat das Foto angemeldet, aber der Upload wurde nie bestätigt. Der nächste Import, der es enthält, holt das nach. Einträge, die 30 Tage in keinem Import vorkamen, lassen sich bereinigen.",
         "OK": "OK",
         "Reference outdated": "Zuordnung veraltet",
         "Changed": "Geändert",
@@ -102,10 +108,6 @@
         "in the trash: {count}": "im Papierkorb: {count}",
         "could not be checked: {count}": "nicht prüfbar: {count}",
         "part of an import within the last hour: {count}": "Teil eines Imports der letzten Stunde: {count}",
-        "Removes the database entries of missing files.": "Entfernt die Datenbankeinträge fehlender Dateien.",
-        "Clean up missing": "Fehlende bereinigen",
-        "Clean up missing files": "Fehlende Dateien bereinigen",
-        "Each file is searched for again first. Only database entries are removed, including the album memberships stored for them. This cannot be undone.": "Jede Datei wird vorher noch einmal gesucht. Entfernt werden nur Datenbankeinträge samt der dazu gespeicherten Albumzuordnungen. Das lässt sich nicht rückgängig machen.",
         "Photos that are still in the photo library are uploaded again when they are part of a later import.": "Fotos, die noch in der Fotomediathek sind, werden erneut hochgeladen, wenn sie Teil eines späteren Imports sind.",
         "Also remove entries of files in the trash": "Auch Einträge von Dateien im Papierkorb entfernen",
         "Cancel": "Abbrechen",

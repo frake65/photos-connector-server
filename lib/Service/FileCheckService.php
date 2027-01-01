@@ -36,6 +36,8 @@ class FileCheckService {
     private const CHUNK = 200;
     /** A client may still be working with upload tickets this young. */
     private const IMPORT_SECONDS = 3600;
+    /** An asset that was never uploaded counts as abandoned after this time without an import. */
+    public const ABANDONED_DAYS = 30;
 
     public function __construct(
         private FileCheckRepository $checks,
@@ -110,6 +112,58 @@ class FileCheckService {
             }
         } while (count($rows) === self::CHUNK);
         return $result;
+    }
+
+    /** Assets that cleanupAbandoned() would look at. */
+    public function countAbandoned(FileCheckFilter $filter): int {
+        return $this->checks->countAbandoned($filter, self::abandonedBefore());
+    }
+
+    /**
+     * Remove entries that were announced by a client but never uploaded, and
+     * that no import has included for ABANDONED_DAYS. An entry stays while a
+     * file exists at a path reserved for it: its upload may have succeeded
+     * without a confirmation. Never touches a file.
+     *
+     * @param ?callable(array, string): void $onResult receives row and outcome
+     * @return array{processed: int, removed: int, found: int, trash: int, unreachable: int, busy: int, next: ?int}
+     */
+    public function cleanupAbandoned(FileCheckFilter $filter, bool $dryRun = false, int $after = 0, ?float $seconds = null, ?callable $onResult = null): array {
+        $before = self::abandonedBefore();
+        $started = microtime(true);
+        $result = ['processed' => 0, 'removed' => 0, 'found' => 0, 'trash' => 0, 'unreachable' => 0, 'busy' => 0, 'next' => null];
+        do {
+            $rows = $this->checks->abandoned($filter, $before, $after, self::CHUNK);
+            foreach ($rows as $row) {
+                if ($result['processed'] > 0 && $seconds !== null && microtime(true) - $started >= $seconds) {
+                    return ['next' => $after] + $result;
+                }
+                $user = (string)$row['user_id'];
+                $exists = fn (string $path): bool => $this->files->exists($user, $path);
+                try {
+                    $paths = array_column($this->inventory->getTargetsForAsset($user, (string)$row['source_id'], (int)$row['id']), 'path');
+                    $found = array_filter($paths, $exists) !== [];
+                    $outcome = match (true) {
+                        $found => 'found',
+                        $dryRun => 'removed',
+                        default => $this->checks->forgetAbandoned($this->inventory, $row, $before, $exists) ? 'removed' : 'busy',
+                    };
+                } catch (\OCP\DB\Exception $error) {
+                    throw $error;
+                } catch (\Throwable) {
+                    $outcome = 'unreachable';
+                }
+                $result['processed']++;
+                $result[$outcome]++;
+                $after = (int)$row['id'];
+                if ($onResult !== null) { $onResult($row, $outcome); }
+            }
+        } while (count($rows) === self::CHUNK);
+        return $result;
+    }
+
+    private static function abandonedBefore(): string {
+        return (new \DateTimeImmutable('-' . self::ABANDONED_DAYS . ' days', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
     }
 
     /** @return array{status: string, detail: ?string, foundPath: ?string, repaired: bool} */

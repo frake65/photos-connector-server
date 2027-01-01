@@ -49,8 +49,9 @@
             return tr;
         }
 
-        /** Entries a cleanup would apply to: the selection, else the whole list if it shows missing files. */
+        /** Entries a cleanup would apply to: abandoned uploads in their own list, else the selected or listed missing files. */
         function missing() {
+            if (filter.status === 'not_uploaded') { return { ids: [], count: list ? list.abandoned : 0 }; }
             const ids = Array.from(selected.keys()).filter((id) => selected.get(id) === 'missing');
             if (selected.size) { return { ids, count: ids.length }; }
             return { ids, count: list && (filter.status === '' || filter.status === 'missing') ? list.summary.missing : 0 };
@@ -177,7 +178,7 @@
             update();
             try {
                 do {
-                    const body = { user: filter.user, search: filter.search, ids, includeTrash, after };
+                    const body = { user: filter.user, search: filter.search, status: filter.status, ids, includeTrash, after };
                     const result = await request(root.dataset.cleanupUrl, { method: 'POST', body: JSON.stringify(body) });
                     Object.keys(total).forEach((key) => { total[key] += result[key]; });
                     after = result.next;
@@ -195,7 +196,9 @@
 
         const dialog = $('.apc-dialog');
         $('.apc-cleanup').addEventListener('click', () => {
-            $('.apc-dialog__question').textContent = format(selected.size ? text.cleanupSelected : text.cleanupAll, { count: number.format(missing().count) });
+            const abandoned = filter.status === 'not_uploaded';
+            $('.apc-trash-option').hidden = abandoned;
+            $('.apc-dialog__question').textContent = format(abandoned ? text.cleanupAbandoned : selected.size ? text.cleanupSelected : text.cleanupAll, { count: number.format(missing().count) });
             $('.apc-trash').checked = false;
             dialog.showModal();
         });

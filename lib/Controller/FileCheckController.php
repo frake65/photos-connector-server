@@ -33,6 +33,7 @@ class FileCheckController extends Controller {
             'summary' => $this->checks->summary($scope),
             'total' => $this->checks->count($filter),
             'checkable' => $this->checks->count($filter, true),
+            'abandoned' => $filter->status === FileCheckFilter::NOT_UPLOADED ? $this->service->countAbandoned($filter) : 0,
             'offset' => $offset,
             'limit' => self::PAGE,
             'files' => array_map(self::file(...), $this->checks->page($filter, $offset, self::PAGE)),
@@ -53,14 +54,20 @@ class FileCheckController extends Controller {
         }
     }
 
-    /** Remove entries of missing files; the service verifies each one again. */
+    /**
+     * Remove entries of missing files, or with status "not_uploaded" those of
+     * abandoned uploads. The service verifies each entry again.
+     */
     public function cleanup(): JSONResponse {
         try {
             $filter = $this->filter();
             $includeTrash = $this->request->getParam('includeTrash') ?? false;
             if (!is_bool($includeTrash)) { throw new \InvalidArgumentException('includeTrash must be a boolean'); }
+            $after = max(0, (int)$this->request->getParam('after'));
             set_time_limit(0);
-            return new JSONResponse($this->service->cleanup($filter, $includeTrash, false, max(0, (int)$this->request->getParam('after')), self::SECONDS));
+            return new JSONResponse($filter->status === FileCheckFilter::NOT_UPLOADED
+                ? $this->service->cleanupAbandoned($filter, false, $after, self::SECONDS)
+                : $this->service->cleanup($filter, $includeTrash, false, $after, self::SECONDS));
         } catch (\InvalidArgumentException $error) {
             return new JSONResponse(['error' => $error->getMessage()], 400);
         }
