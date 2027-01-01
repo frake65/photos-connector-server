@@ -56,7 +56,7 @@ class FileCheckService {
         if (!in_array($mode, self::MODES, true)) { throw new \InvalidArgumentException('Unknown check mode'); }
         $started = microtime(true);
         $processed = $repaired = 0;
-        $counts = array_fill_keys([self::OK, ...self::PROBLEMS], 0);
+        $counts = array_fill_keys([self::OK, ...self::PROBLEMS, FileCheckFilter::EXCLUDED], 0);
         do {
             $rows = $this->checks->after($filter, $after, self::CHUNK);
             foreach ($rows as $row) {
@@ -65,6 +65,8 @@ class FileCheckService {
                     return ['processed' => $processed, 'repaired' => $repaired, 'counts' => $counts, 'next' => $after];
                 }
                 $result = $this->check($row, $mode);
+                // Known to be missing and meant to stay so: not a problem.
+                if ($result['status'] === self::MISSING && $row['excluded_at'] !== null) { $result['status'] = FileCheckFilter::EXCLUDED; }
                 $after = (int)$row['id'];
                 $processed++;
                 $repaired += (int)$result['repaired'];
@@ -85,9 +87,56 @@ class FileCheckService {
      * @return array{processed: int, removed: int, found: int, trash: int, unreachable: int, busy: int, next: ?int}
      */
     public function cleanup(FileCheckFilter $filter, bool $includeTrash = false, bool $dryRun = false, int $after = 0, ?float $seconds = null, ?callable $onResult = null): array {
+        return $this->sweep($filter, 'removed', $includeTrash, $dryRun, $after, $seconds, $onResult, fn (array $row): bool =>
+            $this->checks->forget($this->inventory, $row, self::IMPORT_SECONDS, fn (string $path): bool => $this->files->exists((string)$row['user_id'], $path)));
+    }
+
+    /**
+     * Keep imports from uploading missing files again. Searches for each file
+     * like cleanup(), but includes the trash: a deleted photo is meant to stay
+     * deleted, and the mark is lifted by itself once a check finds the file.
+     *
+     * @param ?callable(array, string): void $onResult receives row and outcome
+     * @return array{processed: int, excluded: int, found: int, trash: int, unreachable: int, busy: int, next: ?int}
+     */
+    public function exclude(FileCheckFilter $filter, bool $dryRun = false, int $after = 0, ?float $seconds = null, ?callable $onResult = null): array {
+        return $this->sweep($filter, 'excluded', true, $dryRun, $after, $seconds, $onResult,
+            fn (array $row): bool => $this->checks->exclude($this->inventory, $row, self::IMPORT_SECONDS));
+    }
+
+    /**
+     * Let imports upload excluded photos again.
+     *
+     * @return array{processed: int, readmitted: int, next: ?int}
+     */
+    public function readmit(FileCheckFilter $filter, bool $dryRun = false, int $after = 0, ?float $seconds = null, ?callable $onResult = null): array {
+        $filter = new FileCheckFilter($filter->user, $filter->source, FileCheckFilter::EXCLUDED, $filter->search, $filter->assetIds);
+        $started = microtime(true);
+        $processed = 0;
+        do {
+            $rows = $this->checks->after($filter, $after, self::CHUNK, false);
+            foreach ($rows as $row) {
+                if ($processed > 0 && $seconds !== null && microtime(true) - $started >= $seconds) {
+                    return ['processed' => $processed, 'readmitted' => $processed, 'next' => $after];
+                }
+                if (!$dryRun) { $this->checks->readmit($this->inventory, $row); }
+                $processed++;
+                $after = (int)$row['id'];
+                if ($onResult !== null) { $onResult($row, 'readmitted'); }
+            }
+        } while (count($rows) === self::CHUNK);
+        return ['processed' => $processed, 'readmitted' => $processed, 'next' => null];
+    }
+
+    /**
+     * Search again for every missing file of the selection and apply $action to those that are gone.
+     *
+     * @param callable(array): bool $action false when an import interfered
+     */
+    private function sweep(FileCheckFilter $filter, string $done, bool $includeTrash, bool $dryRun, int $after, ?float $seconds, ?callable $onResult, callable $action): array {
         $filter = new FileCheckFilter($filter->user, $filter->source, self::MISSING, $filter->search, $filter->assetIds);
         $started = microtime(true);
-        $result = ['processed' => 0, 'removed' => 0, 'found' => 0, 'trash' => 0, 'unreachable' => 0, 'busy' => 0, 'next' => null];
+        $result = ['processed' => 0, $done => 0, 'found' => 0, 'trash' => 0, 'unreachable' => 0, 'busy' => 0, 'next' => null];
         do {
             $rows = $this->checks->after($filter, $after, self::CHUNK);
             foreach ($rows as $row) {
@@ -101,9 +150,8 @@ class FileCheckService {
                     $check['status'] !== self::MISSING => 'found',
                     $check['detail'] === self::TRASH && !$includeTrash => 'trash',
                     $this->checks->recentImport($row, self::IMPORT_SECONDS) => 'busy',
-                    $dryRun => 'removed',
-                    default => $this->checks->forget($this->inventory, $row, self::IMPORT_SECONDS,
-                        fn (string $path): bool => $this->files->exists((string)$row['user_id'], $path)) ? 'removed' : 'busy',
+                    $dryRun => $done,
+                    default => $action($row) ? $done : 'busy',
                 };
                 $result['processed']++;
                 $result[$outcome]++;
@@ -197,6 +245,7 @@ class FileCheckService {
         foreach ($assets as $assetId) {
             $this->checks->record($assetId, (int)$row['target_id'], $status, $detail, $path, $now, $contentCheckedAt);
         }
+        if ($row['excluded_at'] !== null && in_array($status, [self::OK, self::OUTDATED, self::CHANGED], true)) { $this->checks->readmit($this->inventory, $row); }
         return ['status' => $status, 'detail' => $detail, 'foundPath' => $path, 'repaired' => $repaired];
     }
 

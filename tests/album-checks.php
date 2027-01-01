@@ -98,6 +98,9 @@ function albumCheckScenarios(): void {
     unset($files->files['1.jpg']);
     $mapper->removeFile($photos, 11);
     check($service->photos($holiday)['photos'][0]['state'] === 'file_problem' && $service->repair([$holiday])['failed'] === 1 && $state($holiday)['missing'] === 1, 'AC9: a photo without its file is reported as failed, not added');
+    $pdo->exec("UPDATE apc_assets SET excluded_at='now' WHERE id=1");
+    check($state($holiday)['status'] === 'ok' && $state($holiday)['photos'] === 2 && array_column($service->photos($holiday)['photos'], 'asset') === [4], 'AC9b: a photo excluded from the import is not expected in the album');
+    $pdo->exec('UPDATE apc_assets SET excluded_at=NULL');
     $files->files['1.jpg'] = 11;
 
     $pdo->exec("DELETE FROM photos_albums WHERE album_id=$photos");

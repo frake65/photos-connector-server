@@ -73,6 +73,24 @@ class FileCheckController extends Controller {
         }
     }
 
+    /** Keep imports from uploading missing files again; reversible with readmit(). */
+    public function exclude(): JSONResponse {
+        try {
+            set_time_limit(0);
+            return new JSONResponse($this->service->exclude($this->filter(), false, max(0, (int)$this->request->getParam('after')), self::SECONDS));
+        } catch (\InvalidArgumentException $error) {
+            return new JSONResponse(['error' => $error->getMessage()], 400);
+        }
+    }
+
+    public function readmit(): JSONResponse {
+        try {
+            return new JSONResponse($this->service->readmit($this->filter(), false, max(0, (int)$this->request->getParam('after')), self::SECONDS));
+        } catch (\InvalidArgumentException $error) {
+            return new JSONResponse(['error' => $error->getMessage()], 400);
+        }
+    }
+
     private function filter(): FileCheckFilter {
         return FileCheckFilter::from($this->request->getParam('user'), null, $this->request->getParam('status'),
             $this->request->getParam('search'), $this->request->getParam('ids'));
@@ -88,6 +106,10 @@ class FileCheckController extends Controller {
     }
 
     public static function status(array $row): string {
-        return $row['target_id'] === null ? FileCheckFilter::NOT_UPLOADED : ($row['status'] ?? FileCheckFilter::UNCHECKED);
+        return match (true) {
+            $row['excluded_at'] !== null => FileCheckFilter::EXCLUDED,
+            $row['target_id'] === null => FileCheckFilter::NOT_UPLOADED,
+            default => $row['status'] ?? FileCheckFilter::UNCHECKED,
+        };
     }
 }

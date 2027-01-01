@@ -17,6 +17,8 @@ class AdminSettings implements ISettings {
             'listUrl' => $this->urls->linkToRoute(Application::APP_ID . '.file_check.index'),
             'checkUrl' => $this->urls->linkToRoute(Application::APP_ID . '.file_check.check'),
             'cleanupUrl' => $this->urls->linkToRoute(Application::APP_ID . '.file_check.cleanup'),
+            'excludeUrl' => $this->urls->linkToRoute(Application::APP_ID . '.file_check.exclude'),
+            'readmitUrl' => $this->urls->linkToRoute(Application::APP_ID . '.file_check.readmit'),
             'albumsUrl' => $this->urls->linkToRoute(Application::APP_ID . '.album_check.index'),
             'repairUrl' => $this->urls->linkToRoute(Application::APP_ID . '.album_check.repair'),
         ], '');

@@ -33,6 +33,19 @@ class InventoryRepository {
         return $this->rows('apc_assets', $user, $source);
     }
 
+    /** @return list<string> iCloud identifiers of photos that imports must not upload again, from all libraries of the user */
+    public function excludedCloudIdentifiers(string $user): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('cloud_identifier')->from('apc_assets')->where(
+            $qb->expr()->eq('user_id', $qb->createNamedParameter($user)),
+            $qb->expr()->isNotNull('excluded_at'),
+            $qb->expr()->isNotNull('cloud_identifier')
+        );
+        $result = $qb->executeQuery();
+        try { return array_map(strval(...), array_column($result->fetchAllAssociative(), 'cloud_identifier')); }
+        finally { $result->closeCursor(); }
+    }
+
     public function runs(string $user, string $source): array {
         return $this->rows('apc_import_runs', $user, $source);
     }

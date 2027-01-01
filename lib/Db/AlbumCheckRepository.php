@@ -37,7 +37,7 @@ class AlbumCheckRepository {
         return $this->fetch($qb);
     }
 
-    /** @return array<int, array{members: int, imported: int}> by transferred album */
+    /** Photos excluded from the import are not expected in any album. @return array<int, array{members: int, imported: int}> by transferred album */
     public function members(): array {
         $qb = $this->db->getQueryBuilder();
         $qb->select('mb.album_id')
@@ -45,7 +45,7 @@ class AlbumCheckRepository {
             ->selectAlias($qb->func()->count('a.nextcloud_file_id'), 'imported')
             ->from('apc_album_memberships', 'mb')
             ->innerJoin('mb', 'apc_assets', 'a', $qb->expr()->eq('mb.asset_id', 'a.id'))
-            ->groupBy('mb.album_id');
+            ->where($qb->expr()->isNull('a.excluded_at'))->groupBy('mb.album_id');
         $counts = [];
         foreach ($this->fetch($qb) as $row) { $counts[(int)$row['album_id']] = ['members' => (int)$row['members'], 'imported' => (int)$row['imported']]; }
         return $counts;
@@ -65,7 +65,8 @@ class AlbumCheckRepository {
             ->innerJoin('mb', 'apc_assets', 'a', $e->eq('mb.asset_id', 'a.id'))
             ->innerJoin('mb', 'apc_nextcloud_album_map', 'm', $e->eq('mb.album_id', 'm.source_album_id'))
             ->innerJoin('m', 'photos_albums_files', 'f', $e->andX($e->eq('m.nextcloud_album_id', 'f.album_id'), $e->eq($column, 'f.file_id')));
-        if ($replaced) { $qb->where($e->neq('a.superseded_file_id', 'a.nextcloud_file_id')); }
+        $qb->where($e->isNull('a.excluded_at'));
+        if ($replaced) { $qb->andWhere($e->neq('a.superseded_file_id', 'a.nextcloud_file_id')); }
         return array_map(intval(...), array_column($this->fetch($qb->groupBy('m.id')), 'amount', 'id'));
     }
 
@@ -75,6 +76,7 @@ class AlbumCheckRepository {
         $e = $qb->expr();
         $album = $qb->createNamedParameter($photosAlbumId, IQueryBuilder::PARAM_INT);
         $where = [
+            $e->isNull('a.excluded_at'),
             $e->eq('mb.album_id', $qb->createNamedParameter($albumId, IQueryBuilder::PARAM_INT)),
             $e->gt('a.id', $qb->createNamedParameter($afterAsset, IQueryBuilder::PARAM_INT)),
             $e->orX($e->isNull('f.file_id'), $e->andX($e->isNotNull('r.file_id'), $e->neq('a.superseded_file_id', 'a.nextcloud_file_id'))),

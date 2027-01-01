@@ -14,6 +14,7 @@ $statuses = [
     'error' => $l->t('Not checkable'),
     'unchecked' => $l->t('Unchecked'),
     'not_uploaded' => $l->t('Not uploaded'),
+    'excluded' => $l->t('Not imported again'),
 ];
 $text = [
     'status' => $statuses,
@@ -38,6 +39,26 @@ $text = [
     'finished' => $l->t('Done. Checked: {done}, references corrected: {repaired}, problems: {problems}'),
     'stopped' => $l->t('Stopped: {done} of {total} files checked. The results so far are saved.'),
     'failed' => $l->t('The request failed after {done} files. Results so far are saved. For very large files use the occ command instead.'),
+    'title' => [
+        'cleanup' => $l->t('Clean up database entries'),
+        'exclude' => $l->t('Do not import missing photos again'),
+        'readmit' => $l->t('Allow import again'),
+    ],
+    'confirm' => [
+        'cleanup' => $l->t('Remove entries'),
+        'exclude' => $l->t('Do not import again'),
+        'readmit' => $l->t('Allow import again'),
+    ],
+    'excludeSelected' => $l->t('Keep later imports from uploading the selected entries with status “Missing” ({count}) again?'),
+    'excludeAll' => $l->t('Keep later imports from uploading all entries with status “Missing” in this list ({count}) again?'),
+    'excludeDone' => $l->t('Done. Marked: {removed}, unchanged: {kept}'),
+    'excludeStopped' => $l->t('Stopped. Marked: {removed}, unchanged: {kept}'),
+    'excludeFailed' => $l->t('The request failed. Marked: {removed}, unchanged: {kept}'),
+    'readmitSelected' => $l->t('Allow the import of the selected photos ({count}) again?'),
+    'readmitAll' => $l->t('Allow the import of all photos in this list ({count}) again?'),
+    'readmitDone' => $l->t('Done. Import allowed again: {removed}'),
+    'readmitStopped' => $l->t('Stopped. Import allowed again: {removed}'),
+    'readmitFailed' => $l->t('The request failed. Import allowed again: {removed}'),
     'cleanupSelected' => $l->t('Remove the selected entries with status “Missing” ({count}) from the database?'),
     'cleanupAll' => $l->t('Remove all entries with status “Missing” in this list ({count}) from the database?'),
     'cleanupAbandoned' => $l->t('Remove the entries in this list that were never uploaded and have not been part of an import for 30 days ({count}) from the database?'),
@@ -96,6 +117,8 @@ $albumText = [
 <div id="apc-files" class="section apc-panel" role="tabpanel" aria-labelledby="apc-tab-files"
     data-list-url="<?php p($_['listUrl']); ?>"
     data-cleanup-url="<?php p($_['cleanupUrl']); ?>"
+    data-exclude-url="<?php p($_['excludeUrl']); ?>"
+    data-readmit-url="<?php p($_['readmitUrl']); ?>"
     data-check-url="<?php p($_['checkUrl']); ?>"
     data-text="<?php p(json_encode($text, JSON_THROW_ON_ERROR)); ?>">
     <h2><?php p($l->t('Check imported files')); ?></h2>
@@ -129,18 +152,29 @@ $albumText = [
         <button type="button" class="apc-run" data-mode="full" title="<?php p($l->t('Reads every file and compares its checksum with the original.')); ?>"><?php p($l->t('Check content')); ?></button>
         <button type="button" class="apc-run primary" data-mode="rescan" title="<?php p($l->t('Reads the files from storage again, checks their content and corrects outdated references.')); ?>"><?php p($l->t('Rescan')); ?></button>
         <button type="button" class="apc-cleanup" disabled title="<?php p($l->t('Removes the database entries of missing files, or in the list “Not uploaded” those of abandoned uploads.')); ?>"><?php p($l->t('Clean up')); ?></button>
+        <button type="button" class="apc-exclude" disabled title="<?php p($l->t('Keeps later imports from uploading missing photos again.')); ?>"><?php p($l->t('Do not import again')); ?></button>
+        <button type="button" class="apc-readmit" hidden><?php p($l->t('Allow import again')); ?></button>
         <button type="button" class="apc-stop" hidden><?php p($l->t('Stop')); ?></button>
         <span class="apc-scope"></span>
     </div>
     <dialog class="apc-dialog" aria-labelledby="apc-dialog-title">
-        <h3 id="apc-dialog-title"><?php p($l->t('Clean up database entries')); ?></h3>
+        <h3 id="apc-dialog-title"></h3>
         <p class="apc-dialog__question"></p>
-        <p><?php p($l->t('Nextcloud is searched for each file again first. Only database entries are removed, including the album memberships stored for them. This cannot be undone.')); ?></p>
-        <p><?php p($l->t('Photos that are still in the photo library are uploaded again when they are part of a later import.')); ?></p>
-        <label class="apc-trash-option"><input type="checkbox" class="apc-trash"> <?php p($l->t('Also remove entries of files in the trash')); ?></label>
+        <div data-action="cleanup">
+            <p><?php p($l->t('Nextcloud is searched for each file again first. Only database entries are removed, including the album memberships stored for them. This cannot be undone.')); ?></p>
+            <p><?php p($l->t('Photos that are still in the photo library are uploaded again when they are part of a later import.')); ?></p>
+            <label class="apc-trash-option"><input type="checkbox" class="apc-trash"> <?php p($l->t('Also remove entries of files in the trash')); ?></label>
+        </div>
+        <div data-action="exclude">
+            <p><?php p($l->t('Nextcloud is searched for each file again first. Entries of files that are really gone, or in the trash, are marked. Later imports then skip these photos, even if they are still in the photo library, and for iCloud Photos also from other devices of the account.')); ?></p>
+            <p><?php p($l->t('You can undo this at any time in the list “Not imported again”.')); ?></p>
+        </div>
+        <div data-action="readmit">
+            <p><?php p($l->t('The next import that includes these photos uploads them again.')); ?></p>
+        </div>
         <div class="apc-actions">
             <button type="button" class="apc-cancel"><?php p($l->t('Cancel')); ?></button>
-            <button type="button" class="apc-confirm primary"><?php p($l->t('Remove entries')); ?></button>
+            <button type="button" class="apc-confirm primary"></button>
         </div>
     </dialog>
     <progress class="apc-progress" max="1" value="0" hidden></progress>
@@ -175,6 +209,7 @@ $albumText = [
             <li><strong><?php p($statuses['outdated']); ?>:</strong> <?php p($l->t('The original still exists, but was moved, renamed or restored. Rescan corrects this.')); ?></li>
             <li><strong><?php p($statuses['changed']); ?>:</strong> <?php p($l->t('The file no longer matches the imported original, for example because it was edited. It is only reported.')); ?></li>
             <li><strong><?php p($statuses['missing']); ?>:</strong> <?php p($l->t('The file no longer exists. The next import uploads it again if it is still in the photo library.')); ?></li>
+            <li><strong><?php p($statuses['excluded']); ?>:</strong> <?php p($l->t('The file no longer exists, and later imports skip the photo. This ends when you allow the import again or the file turns up again, for example from the trash.')); ?></li>
             <li><strong><?php p($statuses['not_uploaded']); ?>:</strong> <?php p($l->t('The app announced the photo, but its upload was never confirmed. The next import that includes it catches up. Entries without an import for 30 days can be cleaned up.')); ?></li>
         </ul>
         <p><?php p($l->t('For large libraries, run this on the server instead:')); ?> <code>occ apple-photos-connector:files:rescan</code></p>
