@@ -107,7 +107,7 @@ class UploadTargetService {
                 if (!$this->files->exists($user, $target['path'])) {
                     $this->files->ensureFolder($user, $folder);
                     $this->bind($user, $ticket, (int)$target['id']);
-                    return $this->response($target, 'missing');
+                    return $this->copiedOrMissing($user, $target, $scope, $current, $bytes, $sha256);
                 }
                 $actual = $this->files->identity($user, $target['path']);
                 if ($actual['bytes'] === $bytes && hash_equals($sha256, $actual['sha256'])) {
@@ -124,7 +124,7 @@ class UploadTargetService {
                     'path' => $path, 'path_key' => hash('sha256', $path), 'attempt' => $attempt, 'bytes' => $bytes, 'sha256' => $sha256];
                 $id = $this->repository->insertTarget($values);
                 $this->bind($user, $ticket, $id);
-                return $this->response($values, 'missing');
+                return $this->copiedOrMissing($user, $values, $scope, $current, $bytes, $sha256);
             }
             throw new \InvalidArgumentException('No free upload target');
         });
@@ -164,6 +164,34 @@ class UploadTargetService {
             return ['assetId' => (string)$asset['id'], 'path' => $candidate['path'], 'bytes' => $bytes, 'sha256' => $sha256, 'state' => 'contentAlreadyPresent'];
         }
         return null;
+    }
+
+    /**
+     * For a folder-limited ticket, identical content that already lies
+     * elsewhere is copied into the reserved target on the server, which is
+     * much faster than a new upload. The client then only confirms it
+     * ("present"); completion verifies the copied bytes as for any upload.
+     * Without a usable source the client uploads ("missing").
+     */
+    private function copiedOrMissing(string $user, array $target, ?string $scope, ?array $current, int $bytes, string $sha256): array {
+        if ($scope === null) { return $this->response($target, 'missing'); }
+        $sources = [];
+        if ($current !== null && (int)$current['bytes'] === $bytes && hash_equals((string)$current['sha256'], $sha256)) {
+            $sources[] = (string)$current['path'];
+        }
+        foreach ($this->repository->contentIdentities()->confirmedTargetCandidates($user, $sha256, $bytes) as $candidate) {
+            $sources[] = (string)$candidate['path'];
+        }
+        foreach (array_unique($sources) as $source) {
+            if ($source === $target['path'] || !$this->files->exists($user, $source)) { continue; }
+            try {
+                $this->files->copy($user, $source, (string)$target['path']);
+                return $this->response($target, 'present');
+            } catch (\Throwable) {
+                // Fall through to the next source, or to a regular upload.
+            }
+        }
+        return $this->response($target, 'missing');
     }
 
     private function bind(string $user, array $ticket, int $targetId): void {

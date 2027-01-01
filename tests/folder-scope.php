@@ -14,8 +14,8 @@ function folderScopeScenarios(): void {
     check($run['assets'][0]['state'] === 'new' && $run['assets'][0]['upload'] !== null, 'S3: a file outside the scope is uploaded again');
     rejects(fn () => $f->reserve($run, 'Elsewhere/2026/09'), 'S4: a scoped ticket refuses a folder outside its scope');
     $target = $f->reserve($run, 'New/2026/09');
-    check($target['state'] === 'missing' && $target['path'] === 'New/2026/09/test.jpg', 'S5: the scoped upload targets the chosen folder despite the existing old file');
-    $f->files->files[$target['path']] = 200;
+    check($target['state'] === 'present' && $target['path'] === 'New/2026/09/test.jpg' && $f->files->copies === [[$f->old['path'], 'New/2026/09/test.jpg']],
+        'S5: the server copies the existing file into the chosen folder instead of asking for an upload');
     $f->ack($run, $target['path']);
     check($f->current()['path'] === 'New/2026/09/test.jpg' && isset($f->files->files[$f->old['path']]), 'S6: completion switches to the new copy and leaves the old file untouched');
     check($scan($f, 'New')['assets'][0]['state'] === 'known', 'S7: the next scoped inventory finds the new copy');
@@ -25,12 +25,18 @@ function folderScopeScenarios(): void {
     $input = [['localIdentifier' => 'two', 'filename' => 'copy.jpg', 'mediaType' => 'image']];
     $scoped = $scan($f, 'Fresh', $input, $other);
     $reserved = $f->prepare->prepare($f->user, $other['sourceId'], $scoped['runId'], $scoped['assets'][0]['upload']['uploadId'], 8, hash('sha256', 'ORIGINAL'), 'Fresh/2026/09');
-    check($reserved['state'] === 'missing' && str_starts_with($reserved['path'], 'Fresh/'), 'S8: a scoped prepare does not reuse identical content outside the scope');
+    check($reserved['state'] === 'present' && str_starts_with($reserved['path'], 'Fresh/') && $f->files->copies[1][1] === $reserved['path'],
+        'S8: identical content outside the scope is copied into it, not reused in place');
 
     $g = new RetargetFixture();
     $plain = $scan($g, null, $input, $other);
     $reused = $g->prepare->prepare($g->user, $other['sourceId'], $plain['runId'], $plain['assets'][0]['upload']['uploadId'], 8, hash('sha256', 'ORIGINAL'), 'Fresh/2026/09');
     check($reused['state'] === 'contentAlreadyPresent', 'S9: without scope identical content elsewhere is still reused');
+
+    $c = new RetargetFixture();
+    $c->files->copyFailure = true;
+    $failed = $scan($c, 'New');
+    check($c->reserve($failed, 'New/2026/09')['state'] === 'missing', 'S11: when the server cannot copy, the client uploads');
 
     $h = new RetargetFixture();
     rejects(fn () => $scan($h, '../escape'), 'S10: an invalid scope folder is rejected');

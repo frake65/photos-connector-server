@@ -19,6 +19,15 @@ class TestFiles extends UploadedFileLocator {
         return $work($this->identity($user, $path), $this->fileId($user, $path));
     }
     public function exists(string $user, string $path): bool { return isset($this->files[$path]); }
+    public bool $copyFailure = false;
+    public array $copies = [];
+    public function copy(string $user, string $from, string $to): void {
+        if ($this->copyFailure) { throw new RuntimeException('injected copy failure'); }
+        if (!isset($this->files[$from]) || isset($this->files[$to])) { throw new InvalidArgumentException('copy refused'); }
+        $this->files[$to] = max($this->files) + 1;
+        if (isset($this->contents[$from])) { $this->contents[$to] = $this->contents[$from]; }
+        $this->copies[] = [$from, $to];
+    }
     public function identity(string $user, string $path): array {
         $this->fileId($user, $path);
         if ($this->readFailure) { throw new RuntimeException('injected target read failure'); }
