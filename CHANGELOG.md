@@ -6,6 +6,8 @@ app; companion macOS changes below are provided for context.
 ## [Unreleased]
 
 ### Added
+- `uploads/prepare` marks a file the server just copied into the target folder
+  with `copiedOnServer: true`, so the apps can count it apart from uploads.
 - Administration page "Photos Connector" to check the imported files of all
   accounts: quick check (presence and size), content check (SHA-256) and
   rescan. Lists files by status, account and name, and shows the last result.
