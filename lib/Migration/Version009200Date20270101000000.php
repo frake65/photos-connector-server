@@ -15,9 +15,16 @@ use OCP\Migration\SimpleMigrationStep;
 final class Version009200Date20270101000000 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
-        $table = $schema->getTable('apc_uploads');
-        if ($table->hasColumn('scope_folder')) { return $schema; }
-        $table->addColumn('scope_folder', Types::STRING, ['length' => 1500, 'notnull' => false]);
+        $uploads = $schema->getTable('apc_uploads');
+        if (!$uploads->hasColumn('scope_folder')) {
+            $uploads->addColumn('scope_folder', Types::STRING, ['length' => 1500, 'notnull' => false]);
+        }
+        // The file a scoped copy replaced: its entries in the asset's synced
+        // Photos albums move to the copy.
+        $assets = $schema->getTable('apc_assets');
+        if (!$assets->hasColumn('superseded_file_id')) {
+            $assets->addColumn('superseded_file_id', Types::BIGINT, ['notnull' => false]);
+        }
         return $schema;
     }
 }

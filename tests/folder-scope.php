@@ -19,6 +19,8 @@ function folderScopeScenarios(): void {
     $f->ack($run, $target['path']);
     check($f->current()['path'] === 'New/2026/09/test.jpg' && isset($f->files->files[$f->old['path']]), 'S6: completion switches to the new copy and leaves the old file untouched');
     check($scan($f, 'New')['assets'][0]['state'] === 'known', 'S7: the next scoped inventory finds the new copy');
+    $row = $f->repo->asset($f->user, $f->source['sourceId'], (int)$f->old['asset_id']);
+    check((int)$row['superseded_file_id'] === 100 && (int)$row['nextcloud_file_id'] === 101, 'S12: the replaced file is remembered so album entries can move to the copy');
 
     // Same content confirmed for another source elsewhere: reused only without scope.
     $other = ['sourceId' => 'c50e8400-e29b-41d4-a716-446655440000', 'name' => 'Other'];
@@ -39,5 +41,26 @@ function folderScopeScenarios(): void {
     check($c->reserve($failed, 'New/2026/09')['state'] === 'missing', 'S11: when the server cannot copy, the client uploads');
 
     $h = new RetargetFixture();
+    scopedCopyAlbumScenario($h->pdo);
     rejects(fn () => $scan($h, '../escape'), 'S10: an invalid scope folder is rejected');
+}
+
+/** An album entry of the replaced file moves to the copy; other files stay. */
+function scopedCopyAlbumScenario(PDO $pdo): void {
+    $db = new TestHarness\Connection($pdo);
+    $user = 'scope-album-user'; $source = '550e8400-e29b-41d4-a716-'.bin2hex(random_bytes(6));
+    $pdo->exec("INSERT INTO apc_sources(user_id,source_id,name,created_at,last_seen_at) VALUES ('$user','$source','Scope','now','now')");
+    $pdo->exec("INSERT INTO apc_assets(user_id,source_id,local_identifier,cloud_identifier,filename,media_type,creation_date,first_seen_at,last_seen_at,nextcloud_file_id,nextcloud_path,uploaded_at,superseded_file_id) VALUES ('$user','$source','asset-x','asset-cloud-x','x.jpg','image',NULL,'now','now',77,'New/x.jpg','now',66)");
+    $assetId = (int)$pdo->query("SELECT id FROM apc_assets WHERE user_id='$user' AND source_id='$source'")->fetchColumn();
+    $pdo->exec("INSERT INTO apc_source_albums(user_id,source_id,name,created_at,last_seen_at,local_identifier,cloud_identifier,parent_local_identifier,kind) VALUES ('$user','$source','Album A','now','now','album-a',NULL,NULL,'album')");
+    $albumId = (int)$pdo->lastInsertId();
+    $pdo->exec("INSERT INTO apc_album_memberships(user_id,source_id,album_id,asset_id,first_seen_at,last_seen_at) VALUES ('$user','$source',$albumId,$assetId,'now','now')");
+    $maps = new \OCA\ApplePhotosConnector\Db\AlbumMapRepository($db);
+    $mapper = new FakeAlbumMapper(); $mapper->albums[277] = new FakeAlbumInfo(277, $user); $mapper->next = 278;
+    $mapper->memberships['277:66'] = true; $mapper->memberships['277:55'] = true;
+    $maps->insert(['user_id'=>$user,'source_id'=>$source,'source_album_id'=>$albumId,'source_album_key'=>'local:album-a','nextcloud_album_id'=>277,'display_name'=>'Album A','created_at'=>'now','updated_at'=>'now']);
+    $memberships = new \OCA\ApplePhotosConnector\Service\AlbumMembershipService($db, $maps, $mapper, new FakePhotosVersion(), new FakeAlbumRoot(77));
+    $memberships->add($albumId, $assetId, $user);
+    check(isset($mapper->memberships['277:77']) && !isset($mapper->memberships['277:66']) && isset($mapper->memberships['277:55']),
+        'S13: the album shows the copy instead of the replaced file; unrelated entries stay');
 }

@@ -13,7 +13,8 @@ app; companion macOS changes below are provided for context.
   reservation outside it is reused. Identical content that lies elsewhere is
   copied into the reserved target on the server (prepare answers `present`),
   so the client does not upload it again; the file at the old location is
-  left untouched. Requests without `scopeFolder` behave as
+  left untouched. In the asset's synced Photos albums, the entry of the
+  replaced file moves to the copy (`apc_assets.superseded_file_id`). Requests without `scopeFolder` behave as
   before. `GET /api/v1/status` announces the feature as
   `features.inventoryScopeFolder`, so clients offer the setting only on
   servers that support it. Adds the nullable column `apc_uploads.scope_folder` (app version
