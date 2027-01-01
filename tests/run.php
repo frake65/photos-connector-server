@@ -62,4 +62,6 @@ folderScopeScenarios();
 require __DIR__ . '/file-checks.php';
 fileCheckScenarios();
 fileIndexRefreshScenarios();
+require __DIR__ . '/album-checks.php';
+albumCheckScenarios();
 echo "All standalone SQLite tests passed.\n";

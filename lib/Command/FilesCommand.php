@@ -10,7 +10,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
-/** Options and output shared by the files:* commands. */
+/** Options and output shared by the file and album check commands. */
 abstract class FilesCommand extends Command {
     protected function addFilterOptions(): static {
         return $this->addOption('user', 'u', InputOption::VALUE_REQUIRED, 'Only files of this user')

@@ -3,7 +3,9 @@ declare(strict_types=1);
 /** @var \OCP\IL10N $l */
 /** @var array $_ */
 style('apple_photos_connector', 'admin');
+script('apple_photos_connector', 'shared');
 script('apple_photos_connector', 'admin');
+script('apple_photos_connector', 'albums');
 $statuses = [
     'ok' => $l->t('OK'),
     'outdated' => $l->t('Reference outdated'),
@@ -39,8 +41,44 @@ $text = [
     'page' => $l->t('{from}–{to} of {total}'),
     'select' => $l->t('Select {name}'),
 ];
+$albumStatuses = [
+    'ok' => $l->t('OK'),
+    'incomplete' => $l->t('Incomplete'),
+    'missing' => $l->t('Album missing'),
+    'pending' => $l->t('Creation interrupted'),
+    'not_synced' => $l->t('Never synced'),
+];
+$albumText = [
+    'status' => $albumStatuses,
+    'photo' => [
+        'missing' => $l->t('Not in the album'),
+        'outdated' => $l->t('The album shows a replaced file'),
+        'file_problem' => $l->t('The file is missing or was moved. Rescan it under “Files” first.'),
+        'not_uploaded' => $l->t('Not uploaded'),
+    ],
+    'empty' => $l->t('No albums in this list.'),
+    'loadFailed' => $text['loadFailed'],
+    'unavailable' => $l->t('Albums can only be checked when Nextcloud Photos 7.0.0 or 8.0.0 is enabled.'),
+    'page' => $text['page'],
+    'select' => $text['select'],
+    'selection' => $text['scopeSelected'],
+    'noSelection' => $l->t('Select the albums to repair'),
+    'missingPhotos' => $l->t('{count} missing'),
+    'outdatedPhotos' => $l->t('{count} outdated'),
+    'notUploaded' => $l->t('{count} not uploaded'),
+    'details' => $l->t('Show photos'),
+    'photosName' => $l->t('In Nextcloud: {name}'),
+    'more' => $l->t('Only the first {count} photos are shown.'),
+    'running' => $l->t('Repairing … {added} photos added or corrected'),
+    'finished' => $l->t('Done. Albums created: {created}, photos added or corrected: {added}, failed: {failed}'),
+    'failed' => $l->t('The request failed. Photos added or corrected so far: {added}'),
+];
 ?>
-<div id="apc-files" class="section"
+<div class="apc-tabs section" role="tablist" aria-label="Photos Connector">
+    <button type="button" role="tab" class="apc-tab" id="apc-tab-files" aria-controls="apc-files" aria-selected="true"><?php p($l->t('Files')); ?></button>
+    <button type="button" role="tab" class="apc-tab" id="apc-tab-albums" aria-controls="apc-albums" aria-selected="false" tabindex="-1"><?php p($l->t('Albums')); ?></button>
+</div>
+<div id="apc-files" class="section apc-panel" role="tabpanel" aria-labelledby="apc-tab-files"
     data-list-url="<?php p($_['listUrl']); ?>"
     data-check-url="<?php p($_['checkUrl']); ?>"
     data-text="<?php p(json_encode($text, JSON_THROW_ON_ERROR)); ?>">
@@ -110,5 +148,74 @@ $text = [
             <li><strong><?php p($statuses['missing']); ?>:</strong> <?php p($l->t('The file no longer exists. The next import uploads it again if it is still in the photo library.')); ?></li>
         </ul>
         <p><?php p($l->t('For large libraries, run this on the server instead:')); ?> <code>occ apple-photos-connector:files:rescan</code></p>
+    </details>
+</div>
+<div id="apc-albums" class="section apc-panel" role="tabpanel" aria-labelledby="apc-tab-albums" hidden
+    data-list-url="<?php p($_['albumsUrl']); ?>"
+    data-repair-url="<?php p($_['repairUrl']); ?>"
+    data-text="<?php p(json_encode($albumText, JSON_THROW_ON_ERROR)); ?>">
+    <h2><?php p($l->t('Check albums')); ?></h2>
+    <p class="settings-hint"><?php p($l->t('Compares the albums transferred from Apple Photos with the albums in Nextcloud Photos. Nothing is changed until you repair selected albums.')); ?></p>
+
+    <div class="apc-tiles" role="group" aria-label="<?php p($l->t('Filter by status')); ?>">
+        <?php foreach (['' => $l->t('All albums')] + $albumStatuses as $status => $label): ?>
+        <button type="button" class="apc-tile" data-status="<?php p($status); ?>" aria-pressed="<?php p($status === '' ? 'true' : 'false'); ?>">
+            <span class="apc-tile__count">–</span>
+            <span class="apc-tile__label"><?php p($label); ?></span>
+        </button>
+        <?php endforeach; ?>
+    </div>
+
+    <div class="apc-filter">
+        <label><?php p($l->t('Account')); ?>
+            <select class="apc-user">
+                <option value=""><?php p($l->t('All accounts')); ?></option>
+                <?php foreach ($_['users'] as $user): ?>
+                <option value="<?php p($user); ?>"><?php p($user); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </label>
+        <label><?php p($l->t('Album name')); ?>
+            <input type="search" class="apc-search" autocomplete="off">
+        </label>
+    </div>
+
+    <div class="apc-actions">
+        <button type="button" class="apc-reload"><?php p($l->t('Check again')); ?></button>
+        <button type="button" class="apc-repair primary" disabled><?php p($l->t('Repair selected')); ?></button>
+        <span class="apc-scope"></span>
+    </div>
+    <p class="apc-hint apc-sub"><?php p($l->t('Repairing recreates missing albums and adds missing photos again. Nextcloud does not record whether someone removed them on purpose, so select only albums you want back.')); ?></p>
+    <p class="apc-message" role="status" aria-live="polite"></p>
+
+    <div class="apc-table">
+        <table>
+            <thead><tr>
+                <th><input type="checkbox" class="apc-all" aria-label="<?php p($l->t('Select all repairable albums on this page')); ?>"></th>
+                <th><?php p($l->t('Album')); ?></th>
+                <th><?php p($l->t('Account')); ?></th>
+                <th><?php p($l->t('Photos')); ?></th>
+                <th><?php p($l->t('Status')); ?></th>
+                <th></th>
+            </tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <div class="apc-pages">
+        <button type="button" class="apc-prev" disabled><?php p($l->t('Previous')); ?></button>
+        <span class="apc-range"></span>
+        <button type="button" class="apc-next" disabled><?php p($l->t('Next')); ?></button>
+    </div>
+
+    <details class="apc-help">
+        <summary><?php p($l->t('What do the results mean?')); ?></summary>
+        <ul>
+            <li><strong><?php p($albumStatuses['incomplete']); ?>:</strong> <?php p($l->t('Imported photos are not in the Nextcloud album, or the album still shows a replaced file.')); ?></li>
+            <li><strong><?php p($albumStatuses['missing']); ?>:</strong> <?php p($l->t('The assigned Nextcloud album no longer exists.')); ?></li>
+            <li><strong><?php p($albumStatuses['pending']); ?>:</strong> <?php p($l->t('Creating the Nextcloud album was interrupted. This is only reported, because a repair could create a second album.')); ?></li>
+            <li><strong><?php p($albumStatuses['not_synced']); ?>:</strong> <?php p($l->t('The album was transferred but never synced with Nextcloud. Sync it from the app.')); ?></li>
+        </ul>
+        <p><?php p($l->t('Rescan the files first if files were moved or restored. Photos removed from an album in Apple Photos are not detected.')); ?></p>
+        <p><code>occ apple-photos-connector:album:check</code> · <code>occ apple-photos-connector:album:repair</code></p>
     </details>
 </div>

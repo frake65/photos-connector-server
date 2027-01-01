@@ -67,13 +67,15 @@ class FileCheckRepository {
      * Follow a verified file: the target keeps its identity and content, only
      * its location changes. Every asset using this target is updated with it.
      *
+     * @param ?int $replacedFileId former file that no longer exists; the album
+     *   check and sync then replace its album entries
      * @return list<int>|null updated assets, or null when the mapping changed
      *   meanwhile or the new path already belongs to another target
      */
-    public function relink(InventoryRepository $inventory, array $row, string $path, int $fileId): ?array {
+    public function relink(InventoryRepository $inventory, array $row, string $path, int $fileId, ?int $replacedFileId = null): ?array {
         $targetId = (int)$row['target_id'];
         $user = (string)$row['user_id'];
-        return $inventory->transaction(function () use ($inventory, $row, $targetId, $user, $path, $fileId): ?array {
+        return $inventory->transaction(function () use ($inventory, $row, $targetId, $user, $path, $fileId, $replacedFileId): ?array {
             // Same lock as inventories and uploads of these sources; fixed order avoids deadlocks.
             $sources = array_unique([(string)$row['source_id'], (string)$row['target_source_id']]);
             sort($sources);
@@ -86,7 +88,8 @@ class FileCheckRepository {
                 if ($inventory->targetPathReserved($user, $path)) { return null; }
                 $inventory->updateOwned('apc_upload_targets', $user, 'id', $targetId, ['path' => $path, 'path_key' => hash('sha256', $path)]);
             }
-            $inventory->updateOwned('apc_assets', $user, 'current_upload_target_id', $targetId, ['nextcloud_path' => $path, 'nextcloud_file_id' => $fileId]);
+            $inventory->updateOwned('apc_assets', $user, 'current_upload_target_id', $targetId, ['nextcloud_path' => $path, 'nextcloud_file_id' => $fileId]
+                + ($replacedFileId === null ? [] : ['superseded_file_id' => $replacedFileId]));
             $qb = $this->db->getQueryBuilder();
             $qb->update('apc_content_targets')->set('nextcloud_file_id', $this->parameter($qb, $fileId))
                 ->where($qb->expr()->eq('upload_target_id', $this->parameter($qb, $targetId)))->executeStatement();

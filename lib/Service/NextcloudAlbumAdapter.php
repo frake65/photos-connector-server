@@ -5,7 +5,7 @@ namespace OCA\ApplePhotosConnector\Service;
 use OCA\ApplePhotosConnector\Db\AlbumMapRepository;
 
 final class NextcloudAlbumAdapter {
-    private const SUPPORTED_PHOTOS_VERSIONS = ['7.0.0', '8.0.0'];
+    public const SUPPORTED_PHOTOS_VERSIONS = ['7.0.0', '8.0.0'];
 
     public function __construct(private AlbumMapRepository $maps, private object $albumMapper, private string $photosVersion) {}
 
@@ -92,7 +92,11 @@ final class NextcloudAlbumAdapter {
         $this->guard();
         $album = $this->albumMapper->get($albumId);
         if ($album === null || $album->getUserId() !== $userId) throw new \InvalidArgumentException('Cross-user membership');
-        $existing = $this->stage('album.sync.membership.superseded.lookup', $context, fn () => $this->albumMapper->getForAlbumIdAndFileId($albumId, $fileId)) !== null;
+        $existing = $this->stage('album.sync.membership.superseded.lookup', $context, function () use ($albumId, $fileId): bool {
+            try { return $this->albumMapper->getForAlbumIdAndFileId($albumId, $fileId) !== null; }
+            // Photos cannot build an entry whose file no longer exists, which is exactly the entry to remove.
+            catch (\TypeError) { return true; }
+        });
         if (!$existing) return false;
         $this->stage('album.sync.membership.superseded.remove', $context, fn () => $this->albumMapper->removeFile($albumId, $fileId));
         $this->debug('album.sync.membership.superseded.removed photos_album_id='.$albumId.' file_id='.$fileId);

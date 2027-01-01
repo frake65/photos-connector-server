@@ -64,6 +64,9 @@ namespace OCA\Photos\Album {
         public function removeFile(int $albumId, int $fileId): void;
     }
 }
+namespace Psr\Container {
+    interface ContainerInterface { public function get(string $id): mixed; }
+}
 namespace OCP\Lock {
     interface ILockingProvider { public const LOCK_SHARED = 1; }
     class LockedException extends \Exception {}
@@ -110,6 +113,7 @@ namespace TestHarness {
         public function setFirstResult(int $offset): self { $this->offset = $offset; return $this; }
         public function expr(): self { return $this; }
         public function andX(string ...$where): string { return '(' . implode(' AND ', $where) . ')'; }
+        public function neq(string $key, string $parameter): string { return "$key <> $parameter"; }
         public function gt(string $key, string $parameter): string { return "$key > $parameter"; }
         public function in(string $key, string $parameters): string { return "$key IN $parameters"; }
         public function isNull(string $key): string { return "$key IS NULL"; }

@@ -77,7 +77,7 @@ class FileCheckService {
         try {
             [$status, $detail, $found] = $this->inspect($row, $mode);
             if ($mode === self::RESCAN && $status === self::OUTDATED) {
-                $updated = $this->checks->relink($this->inventory, $row, $found['path'], $found['fileId']);
+                $updated = $this->checks->relink($this->inventory, $row, $found['path'], $found['fileId'], $found['replacedFileId'] ?? null);
                 if ($updated === null) {
                     $detail = 'not_relinked';
                 } else {
@@ -118,6 +118,9 @@ class FileCheckService {
                 $matches = $actual['bytes'] === (int)$row['bytes'] && hash_equals((string)$row['sha256'], $actual['sha256']);
             }
             if (!$matches) { continue; }
+            if ($fileId !== null && $candidate['fileId'] !== $fileId && !in_array($fileId, array_column($candidates, 'fileId'), true)) {
+                $candidate['replacedFileId'] = $fileId;
+            }
             if ($candidate['path'] !== $path) { return [self::OUTDATED, 'path', $candidate]; }
             if ($candidate['fileId'] !== $fileId || $row['nextcloud_path'] !== $path) { return [self::OUTDATED, 'file_id', $candidate]; }
             return [self::OK, null, null];

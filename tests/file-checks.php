@@ -58,7 +58,8 @@ function fileCheckScenarios(): void {
 
     $files->files['Holiday/renamed.jpg'] = 555;
     check($service->run($all, FileCheckService::QUICK)['counts']['outdated'] === 1 && $service->run($all, FileCheckService::RESCAN)['repaired'] === 1
-        && (int)$first($repo)['nextcloud_file_id'] === 555, 'FC11: a restored file gets its new file ID');
+        && (int)$first($repo)['nextcloud_file_id'] === 555
+        && (int)$f->repo->asset($f->user, $f->source['sourceId'], (int)$f->old['asset_id'])['superseded_file_id'] === 100, 'FC11: a restored file gets its new file ID, and the dead ID is kept for its album entries');
 
     $files->files = ['Holiday/renamed.jpg' => 700, 'Elsewhere/original.jpg' => 555];
     $files->contents['Holiday/renamed.jpg'] = 'FOREIGN!';

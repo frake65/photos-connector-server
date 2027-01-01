@@ -16,6 +16,8 @@ class AdminSettings implements ISettings {
             'users' => $this->checks->users(),
             'listUrl' => $this->urls->linkToRoute(Application::APP_ID . '.file_check.index'),
             'checkUrl' => $this->urls->linkToRoute(Application::APP_ID . '.file_check.check'),
+            'albumsUrl' => $this->urls->linkToRoute(Application::APP_ID . '.album_check.index'),
+            'repairUrl' => $this->urls->linkToRoute(Application::APP_ID . '.album_check.repair'),
         ], '');
     }
     public function getSection(): string { return Application::APP_ID; }

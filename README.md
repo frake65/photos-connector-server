@@ -125,6 +125,32 @@ Dateien, die direkt auf dem Speicher gelöscht oder ersetzt wurden, erkennt die
 Schnellprüfung erst nach „Neu scannen“ oder `occ files:scan`. Ist der Speicher
 eines Kontos nicht eingehängt, bleibt der Dateiindex unverändert.
 
+### Alben prüfen und reparieren
+
+Der Reiter **Alben** vergleicht die übertragenen Apple-Alben mit Nextcloud
+Photos (7.0.0 oder 8.0.0). Das Ergebnis wird bei jedem Aufruf neu ermittelt.
+
+| Status | Bedeutung |
+| --- | --- |
+| `ok` | Alle importierten Fotos sind im zugeordneten Album |
+| `incomplete` | Fotos fehlen im Album, oder ein Eintrag zeigt noch eine ersetzte Datei |
+| `missing` | Das zugeordnete Nextcloud-Album existiert nicht mehr |
+| `pending` | Das Anlegen wurde unterbrochen; wird nur gemeldet |
+| `not_synced` | Übertragen, aber nie abgeglichen; kein Problem |
+
+```sh
+php occ apple-photos-connector:album:check [--user USER] [--source UUID] [--status STATUS] [--album ID]
+php occ apple-photos-connector:album:repair --album ID | --status incomplete|missing|problems
+```
+
+Reparieren legt fehlende Alben neu an, ergänzt fehlende Fotos und ersetzt
+veraltete Einträge. Eigene Fotos im Album bleiben unberührt. Nextcloud speichert
+nicht, ob ein Album oder Foto absichtlich entfernt wurde, deshalb ist immer eine
+Auswahl nötig. In Apple Fotos aus einem Album entfernte Bilder werden nicht
+erkannt. Nach dem Verschieben oder Wiederherstellen von Dateien zuerst
+`files:rescan` ausführen: Die Albumprüfung vergleicht mit den gespeicherten
+Datei-IDs.
+
 ## Tests und statische Prüfungen
 
 Ohne Nextcloud, mit PHP 8.2+ und PDO SQLite:

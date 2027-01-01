@@ -15,7 +15,16 @@ app; companion macOS changes below are provided for context.
   Files themselves are never written, moved or deleted.
 - occ commands `apple-photos-connector:files:status`, `files:list`,
   `files:check` and `files:rescan`.
+- "Albums" tab and the occ commands `apple-photos-connector:album:check` and
+  `album:repair`: compare the transferred albums with Nextcloud Photos, show
+  missing albums, missing photos and entries of replaced files, and repair the
+  selected albums. Nothing is repaired without an explicit selection.
 - Migration adds the table `apc_file_checks` (app version 0.9.3).
+
+### Fixed
+- Album sync no longer fails on an album entry whose replaced file is gone.
+- Without Nextcloud Photos, only `album:sync` is unavailable in occ instead of
+  every command registered after it.
 
 ## [0.9.2] - 2027-01-01
 

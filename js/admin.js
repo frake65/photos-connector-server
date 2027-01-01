@@ -17,31 +17,7 @@
         let stop = false;
         let loads = 0;
 
-        const number = new Intl.NumberFormat(document.documentElement.lang || undefined);
-        const date = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' });
-        const format = (template, values) => template.replace(/\{(\w+)\}/g, (match, key) => key in values ? values[key] : match);
-        const size = (bytes) => {
-            if (bytes === null) { return ''; }
-            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-            let unit = 0;
-            while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit++; }
-            return number.format(Math.round(bytes * 10) / 10) + ' ' + units[unit];
-        };
-
-        async function request(url, options) {
-            const response = await fetch(url, Object.assign({ credentials: 'same-origin' }, options, {
-                headers: { Accept: 'application/json', 'Content-Type': 'application/json', requesttoken: document.head.dataset.requesttoken || window.OC.requestToken },
-            }));
-            if (!response.ok) { throw new Error('HTTP ' + response.status); }
-            return response.json();
-        }
-
-        function element(tag, className, content) {
-            const node = document.createElement(tag);
-            if (className) { node.className = className; }
-            if (content !== undefined) { node.textContent = content; }
-            return node;
-        }
+        const { number, date, size, format, request, element } = window.ApplePhotosConnector;
 
         function row(file) {
             const tr = element('tr');
@@ -193,5 +169,5 @@
         load();
     }
 
-    if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', start); } else { start(); }
+    document.addEventListener('DOMContentLoaded', start);
 })();

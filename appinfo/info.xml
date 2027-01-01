@@ -32,11 +32,14 @@ Der Import ist nicht destruktiv. Bereits in Nextcloud gespeicherte Dateien werde
         <nextcloud min-version="35" max-version="35"/>
     </dependencies>
     <commands>
-        <command>OCA\ApplePhotosConnector\Command\AlbumSyncCommand</command>
         <command>OCA\ApplePhotosConnector\Command\FilesStatusCommand</command>
+        <command>OCA\ApplePhotosConnector\Command\AlbumCheckCommand</command>
+        <command>OCA\ApplePhotosConnector\Command\AlbumRepairCommand</command>
         <command>OCA\ApplePhotosConnector\Command\FilesListCommand</command>
         <command>OCA\ApplePhotosConnector\Command\FilesCheckCommand</command>
         <command>OCA\ApplePhotosConnector\Command\FilesRescanCommand</command>
+        <!-- Last: it cannot be constructed without Photos, and Nextcloud skips every command after it. -->
+        <command>OCA\ApplePhotosConnector\Command\AlbumSyncCommand</command>
     </commands>
     <settings>
         <admin>OCA\ApplePhotosConnector\Settings\AdminSettings</admin>
