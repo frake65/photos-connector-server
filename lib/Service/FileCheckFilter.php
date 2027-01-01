@@ -7,9 +7,11 @@ final class FileCheckFilter {
     public const PROBLEMS = 'problems';
     public const UNCHECKED = 'unchecked';
     public const NOT_UPLOADED = 'not_uploaded';
+    /** Missing, and an administrator keeps imports from uploading it again. */
+    public const EXCLUDED = 'excluded';
     public const STATUSES = [
         FileCheckService::OK, FileCheckService::OUTDATED, FileCheckService::CHANGED, FileCheckService::MISSING,
-        FileCheckService::ERROR, self::UNCHECKED, self::NOT_UPLOADED,
+        FileCheckService::ERROR, self::UNCHECKED, self::NOT_UPLOADED, self::EXCLUDED,
     ];
     public const MAX_ASSETS = 500;
 

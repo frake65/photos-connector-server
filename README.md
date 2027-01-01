@@ -3,7 +3,7 @@
 The server-side source, release preparation and issue tracker are maintained in
 the [Photos Connector server repository](https://github.com/frake65/photos-connector-server).
 
-App-ID: `apple_photos_connector`, Version 0.9.4 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
+App-ID: `apple_photos_connector`, Version 0.9.5 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
 
 ## macOS-App / macOS app
 
@@ -106,6 +106,7 @@ Funktionen schreibt, verschiebt oder löscht eine Datei.
 | `missing` | Datei fehlt oder liegt im Papierkorb; der nächste Import, der das Foto enthält, lädt sie erneut hoch |
 | `error` | Prüfung nicht möglich, z. B. Datei gesperrt oder Speicher nicht verfügbar |
 | `unchecked` / `not_uploaded` | noch nie geprüft / noch kein bestätigter Upload |
+| `excluded` | Datei fehlt und wird auf Wunsch nicht wieder importiert |
 
 Dieselben Funktionen stehen als occ-Kommandos bereit, empfohlen für große
 Mediatheken und für cron:
@@ -145,12 +146,32 @@ wenn ein Import der letzten Stunde sie noch hochladen könnte.
 
 Bereinigen verhindert keinen erneuten Import: Ist das Foto noch in der
 Fotomediathek und Teil eines späteren Imports, wird es wieder hochgeladen, genau
-wie ohne Bereinigung.
+wie ohne Bereinigung. Soll es dauerhaft wegbleiben, stattdessen **Nicht wieder
+importieren** verwenden.
 
 `--not-uploaded`, in der Oberfläche **Bereinigen** in der Liste „Nicht
 hochgeladen“, entfernt stattdessen Einträge, deren Upload nie bestätigt wurde
 und die seit 30 Tagen in keinem Import vorkamen. Liegt an einem für sie
 reservierten Pfad doch eine Datei, bleibt der Eintrag erhalten.
+
+### Nicht wieder importieren
+
+Markiert fehlende Dateien, auch solche im Papierkorb, sodass spätere Importe das
+Foto überspringen, obwohl es noch in der Fotomediathek ist. Mac- und iPhone-App
+zeigen es dann als bereits vorhanden an.
+
+```sh
+php occ apple-photos-connector:files:exclude [--dry-run] [--user USER] [--source UUID] [--asset ID] [--force]
+php occ apple-photos-connector:files:exclude --undo [--dry-run] [--user USER] [--source UUID] [--asset ID] [--force]
+```
+
+- Der Eintrag bleibt in der Datenbank, denn nur daran wird das Foto erkannt. Das
+  Bereinigen lässt ihn stehen.
+- Bei iCloud-Fotos gilt die Markierung für alle Geräte desselben Kontos, sonst
+  nur für die jeweilige Mediathek.
+- Sie endet mit `--undo` beziehungsweise **Import wieder erlauben** oder sobald
+  eine Prüfung oder ein Import die Datei wiederfindet.
+- Bereits bereinigte Einträge lassen sich nicht mehr markieren.
 
 ### Alben prüfen und reparieren
 
@@ -200,7 +221,7 @@ Dieser Lauf verwendet Nextclouds echten QueryBuilder und dieselben Inventarszena
 ## Paketierung / Packaging
 
 Run `sh build-package.sh` from the repository root. The default
-output is `.build/server/apple_photos_connector-0.9.4.tar.gz`, containing exactly
+output is `.build/server/apple_photos_connector-0.9.5.tar.gz`, containing exactly
 one `apple_photos_connector/` directory. The script stages only runtime folders,
 README, composer metadata, LICENSE and CHANGELOG; tests and tooling are excluded.
 It strips macOS archive metadata. No signing or upload occurs.

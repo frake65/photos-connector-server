@@ -124,6 +124,7 @@ class InventoryService {
                     $known[$key] ??= $row;
                 }
             }
+            $excludedPhotos = array_fill_keys($this->repository->excludedCloudIdentifiers($user), true);
             $response = [];
             $tickets = [];
             foreach ($assets as $asset) {
@@ -149,7 +150,15 @@ class InventoryService {
                 $retarget = $current !== null && ($outsideScope || !$this->files->exists($user, $current['path']));
                 $uploaded = $current !== null && !$retarget;
                 $upload = null;
-                if (!$uploaded) {
+                // Deleted on purpose: answer "known" so that every client skips it.
+                // An existing file, for example restored from the trash, ends this.
+                $marked = ($row['excluded_at'] ?? null) !== null;
+                $excluded = !$uploaded && ($marked || isset($excludedPhotos[$asset['cloud_identifier'] ?? $row['cloud_identifier'] ?? '']))
+                    && ($current === null || !$this->files->exists($user, $current['path']));
+                if ($marked !== $excluded) {
+                    $this->repository->updateOwned('apc_assets', $user, 'id', (int)$row['id'], ['excluded_at' => $excluded ? $now : null]);
+                }
+                if (!$uploaded && !$excluded) {
                     $id = (int)$row['id'];
                     if (!isset($tickets[$id])) {
                         $uploadId = ImportRun::start($user, $sourceId, 0)->runId;
@@ -163,7 +172,7 @@ class InventoryService {
                     }
                     $upload = $tickets[$id];
                 }
-                $response[] = ['cloudIdentifier' => $asset['cloud_identifier'], 'state' => $uploaded ? 'known' : 'new', 'upload' => $upload];
+                $response[] = ['cloudIdentifier' => $asset['cloud_identifier'], 'state' => $uploaded || $excluded ? 'known' : 'new', 'upload' => $upload];
             }
             $counts = array_count_values(array_column($response, 'state'));
             $summary = ['seen' => count($response), 'new' => $counts['new'] ?? 0, 'known' => $counts['known'] ?? 0];

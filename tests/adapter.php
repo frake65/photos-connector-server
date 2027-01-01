@@ -77,6 +77,12 @@ function albumRecoveryOrchestratorScenario(\OCP\IDBConnection $db, PDO $pdo): vo
     $second=$sync->sync($source,$user,[],['cloud:asset-cloud-x']);
     check(isset($mapper->memberships['80:77']) && isset($mapper->memberships['81:77']) && isset($mapper->memberships['82:77']),'one selected asset restores all three affected Photos albums and X memberships');
     check(isset($mapper->memberships['80:88']),'recovery restores membership for non-selected imported asset Y in affected album A');
+    $withoutY=new \OCA\ApplePhotosConnector\Service\AlbumSyncOrchestrator($db,$maps,$resolver,new \OCA\ApplePhotosConnector\Service\AlbumMembershipService($db,$maps,$mapper,new FakePhotosVersion(),new FakeAlbumRoot(['Photos/x.jpg'=>77])));
+    check(count($withoutY->sync($source,$user,['local:album-a'])['errors'])===1,'a missing file is an album sync error');
+    $pdo->exec("UPDATE apc_assets SET excluded_at='now' WHERE id={$assetIds['asset-y']}");
+    $skipped=$withoutY->sync($source,$user,['local:album-a']);
+    check($skipped['errors']===[] && $skipped['memberships_skipped_not_imported']===2,'a file excluded from the import is skipped by the album sync');
+    $pdo->exec("UPDATE apc_assets SET excluded_at=NULL WHERE id={$assetIds['asset-y']}");
     check($second['albums_seen']===3 && $second['memberships_created']===4 && $second['memberships_skipped_not_imported']===1,'empty selectedAlbumIDs recovers all imported members of three affected albums and skips Z');
     check($pdo->query("SELECT nextcloud_file_id FROM apc_assets WHERE user_id='$user' AND source_id='$source' AND local_identifier='asset-y'")->fetchColumn()===88,'non-selected asset Y reuses its existing APC file mapping without upload');
     check($pdo->query("SELECT nextcloud_file_id FROM apc_assets WHERE user_id='$user' AND source_id='$source' AND local_identifier='asset-z'")->fetchColumn()===null && !isset($mapper->memberships['80:0']),'unimported asset Z is not uploaded or added to Photos album');

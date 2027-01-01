@@ -237,3 +237,60 @@ function fileCleanupScenarios(): void {
     check($repo->summary($all)['not_uploaded'] === 0 && $f->repo->asset($f->user, $f->source['sourceId'], $uploaded) !== null
         && $count($f, 'apc_upload_targets') === 1 && $count($f, 'apc_content_identities') === 1, 'FA6: its reservation is gone, uploaded photos stay however old they are');
 }
+
+function fileExclusionScenarios(): void {
+    $make = function (?string $cloud = null): array {
+        $f = new RetargetFixture();
+        $f->pdo->exec('UPDATE apc_assets SET cloud_identifier=' . ($cloud === null ? 'NULL' : "'$cloud'"));
+        if ($cloud !== null) { $f->input[0]['cloudIdentifier'] = $cloud; }
+        $f->files->files = [];
+        $files = new CheckFiles();
+        $repo = new FileCheckRepository(new TestHarness\Connection($f->pdo));
+        $service = new FileCheckService($repo, $f->repo, $files);
+        $service->run(new FileCheckFilter(), FileCheckService::QUICK);
+        return [$f, $files, $repo, $service];
+    };
+    $all = new FileCheckFilter();
+    $uploads = fn (RetargetFixture $f): int => (int)$f->pdo->query('SELECT COUNT(*) FROM apc_uploads')->fetchColumn();
+
+    [$f, $files, $repo, $service] = $make();
+    check($service->exclude($all, true)['excluded'] === 1 && $repo->summary($all)['excluded'] === 0, 'FE1: a dry run marks nothing');
+    check($service->exclude($all)['excluded'] === 1 && $repo->summary($all) === array_merge(array_fill_keys(FileCheckFilter::STATUSES, 0), ['excluded' => 1]), 'FE2: a marked entry is counted only as excluded');
+    $before = $uploads($f);
+    $run = $f->scan();
+    check($run['assets'][0]['state'] === 'known' && $run['assets'][0]['upload'] === null
+        && $run['summary'] === ['seen' => 1, 'new' => 0, 'known' => 1] && $uploads($f) === $before, 'FE3: the next import skips the photo without a ticket');
+    check($service->cleanup($all)['processed'] === 0 && $repo->count($all) === 1, 'FE4: the cleanup keeps the mark');
+    $result = $service->run($all, FileCheckService::QUICK);
+    check($result['counts']['excluded'] === 1 && $result['counts']['missing'] === 0 && $repo->summary($all)['excluded'] === 1
+        && $repo->count(new FileCheckFilter(status: 'problems')) === 0, 'FE5: a check does not report it as a problem');
+    check($service->readmit($all)['readmitted'] === 1 && $repo->summary($all)['missing'] === 1 && $f->scan()['assets'][0]['state'] === 'new', 'FE6: the mark can be lifted');
+    check($service->exclude($all)['busy'] === 1, 'FE7: an entry of a running import is not marked');
+    $f->pdo->exec("UPDATE apc_uploads SET created_at='2026-01-01T00:00:00Z'");
+    check($service->exclude($all)['excluded'] === 1 && (int)$f->pdo->query("SELECT COUNT(*) FROM apc_uploads WHERE status='pending'")->fetchColumn() === 0, 'FE8: older announced uploads are no longer accepted');
+
+    // The file came back: by a check, or noticed by the import itself.
+    foreach (['check', 'import'] as $way) {
+        [$f, $files, $repo, $service] = $make();
+        $files->remains = [100 => 'trash'];
+        check($service->exclude($all)['excluded'] === 1, "FE9: a file in the trash can be marked: $way");
+        $files->files = $f->files->files = [$f->old['path'] => 100];
+        $way === 'check' ? $service->run($all, FileCheckService::QUICK) : $f->scan();
+        check($repo->summary($all)['excluded'] === 0, "FE10: a restored file lifts the mark: $way");
+    }
+    [$f, $files, $repo, $service] = $make();
+    $files->failure = new StorageUnavailable('gone');
+    check($service->exclude($all)['unreachable'] === 1 && $repo->summary($all)['excluded'] === 0, 'FE11: an unreachable file is not marked');
+
+    // The same iCloud photo from the user's other device, and from another account.
+    [$f, $files, $repo, $service] = $make('cloud-1');
+    $service->exclude($all);
+    $phone = ['sourceId' => 'c50e8400-e29b-41d4-a716-446655440000', 'name' => 'iPhone'];
+    $photos = [['localIdentifier' => 'p1', 'cloudIdentifier' => 'cloud-1', 'filename' => 'test.jpg', 'mediaType' => 'image'],
+        ['localIdentifier' => 'p2', 'cloudIdentifier' => 'cloud-2', 'filename' => 'other.jpg', 'mediaType' => 'image']];
+    check(array_column($f->inventory->ingest($f->user, $phone, $photos)['assets'], 'state') === ['known', 'new'], 'FE12: another device skips the same iCloud photo only');
+    check(array_column($f->inventory->ingest('someone', $phone, $photos)['assets'], 'state') === ['new', 'new'], 'FE13: other accounts are not affected');
+    check($repo->summary($all)['excluded'] === 2, 'FE14: the skipped photo is listed for the other device too');
+    $service->readmit(new FileCheckFilter(source: $phone['sourceId']));
+    check($repo->summary($all)['excluded'] === 0 && $f->inventory->ingest($f->user, $phone, $photos)['assets'][0]['state'] === 'new', 'FE15: lifting the mark applies to every device');
+}

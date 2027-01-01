@@ -63,6 +63,6 @@ function controllerScenarios(InventoryRepository $repository): void {
     $statusController = new OCA\ApplePhotosConnector\Controller\StatusController($request, $session);
     $request->headers['Idempotency-Key'] = '550e8400-e29b-41d4-a716-446655440008';
     $status = $statusController->status()->getData();
-    check($status['status'] === 'ok' && $status['protocols']['inventory'] === 2 && $status['version'] === '0.9.4', 'status exposes inventory v2 capability separately from app version');
+    check($status['status'] === 'ok' && $status['protocols']['inventory'] === 2 && $status['version'] === '0.9.5', 'status exposes inventory v2 capability separately from app version');
     check(($status['features']['inventoryScopeFolder'] ?? false) === true, 'status announces the optional inventory scopeFolder');
 }

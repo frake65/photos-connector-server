@@ -4,6 +4,7 @@ namespace OCA\ApplePhotosConnector\Db;
 
 use OCA\ApplePhotosConnector\Service\FileCheckFilter;
 use OCA\ApplePhotosConnector\Service\FileCheckService;
+use OCA\ApplePhotosConnector\Service\UploadTicketPolicy;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -15,9 +16,12 @@ class FileCheckRepository {
     public function summary(FileCheckFilter $filter): array {
         $counts = array_fill_keys(FileCheckFilter::STATUSES, 0);
         $qb = $this->query($filter, true);
+        $qb->andWhere($qb->expr()->isNull('a.excluded_at'));
         $qb->select('c.status')->selectAlias($qb->func()->count('*'), 'amount')->groupBy('c.status');
         foreach ($this->fetch($qb) as $row) { $counts[$row['status'] ?? FileCheckFilter::UNCHECKED] = (int)$row['amount']; }
-        $counts[FileCheckFilter::NOT_UPLOADED] = $this->count($filter) - $this->count($filter, true);
+        foreach ([FileCheckFilter::NOT_UPLOADED, FileCheckFilter::EXCLUDED] as $status) {
+            $counts[$status] = $this->count(new FileCheckFilter($filter->user, $filter->source, $status, $filter->search, $filter->assetIds));
+        }
         return $counts;
     }
 
@@ -34,9 +38,9 @@ class FileCheckRepository {
         return $this->fetch($qb);
     }
 
-    /** Next checkable assets after a cursor; stays correct while statuses change. */
-    public function after(FileCheckFilter $filter, int $assetId, int $limit): array {
-        $qb = $this->query($filter, true, $assetId);
+    /** Next assets after a cursor; stays correct while statuses change. */
+    public function after(FileCheckFilter $filter, int $assetId, int $limit, bool $checkable = true): array {
+        $qb = $this->query($filter, $checkable, $assetId);
         $this->columns($qb)->orderBy('a.id', 'ASC')->setMaxResults($limit);
         return $this->fetch($qb);
     }
@@ -187,6 +191,37 @@ class FileCheckRepository {
         }
     }
 
+    /**
+     * Keep imports from uploading a missing asset again. Uploads that an older
+     * import announced but never finished are no longer accepted.
+     *
+     * @return bool false when the mapping changed or an import started meanwhile
+     */
+    public function exclude(InventoryRepository $inventory, array $row, int $importSeconds): bool {
+        $assetId = (int)$row['id'];
+        $user = (string)$row['user_id'];
+        return $inventory->transaction(function () use ($inventory, $row, $importSeconds, $assetId, $user): bool {
+            $inventory->lockSource($user, (string)$row['source_id']);
+            if (!in_array($assetId, $this->assetsOf($user, (int)$row['target_id']), true) || $this->recentImport($row, $importSeconds)) { return false; }
+            $inventory->updateOwned('apc_assets', $user, 'id', $assetId, ['excluded_at' => ImportRun::now()]);
+            $qb = $this->db->getQueryBuilder();
+            $qb->update('apc_uploads')->set('status', $this->parameter($qb, UploadTicketPolicy::EXPIRED))->where(
+                $qb->expr()->eq('asset_id', $this->parameter($qb, $assetId)),
+                $qb->expr()->eq('status', $this->parameter($qb, 'pending'))
+            )->executeStatement();
+            return true;
+        });
+    }
+
+    /** Allow imports again, for the same iCloud photo in the user's other libraries too. */
+    public function readmit(InventoryRepository $inventory, array $row): void {
+        $user = (string)$row['user_id'];
+        $inventory->updateOwned('apc_assets', $user, 'id', (int)$row['id'], ['excluded_at' => null]);
+        if ($row['cloud_identifier'] !== null) {
+            $inventory->updateOwned('apc_assets', $user, 'cloud_identifier', (string)$row['cloud_identifier'], ['excluded_at' => null]);
+        }
+    }
+
     private function delete(string $table, string $column, int $value): void {
         $qb = $this->db->getQueryBuilder();
         $qb->delete($table)->where($qb->expr()->eq($column, $this->parameter($qb, $value)))->executeStatement();
@@ -235,8 +270,11 @@ class FileCheckRepository {
             $like = $qb->createNamedParameter('%' . $this->db->escapeLikeParameter($filter->search) . '%');
             $where[] = $e->orX($e->iLike('a.filename', $like), $e->iLike('t.path', $like));
         }
+        if ($filter->status !== null) {
+            $where[] = $filter->status === FileCheckFilter::EXCLUDED ? $e->isNotNull('a.excluded_at') : $e->isNull('a.excluded_at');
+        }
         switch ($filter->status) {
-            case null: break;
+            case null: case FileCheckFilter::EXCLUDED: break;
             case FileCheckFilter::NOT_UPLOADED: $where[] = $e->isNull('t.id'); break;
             case FileCheckFilter::UNCHECKED: $where[] = $e->isNotNull('t.id'); $where[] = $e->isNull('c.id'); break;
             case FileCheckFilter::PROBLEMS: $where[] = $e->in('c.status', $qb->createNamedParameter(FileCheckService::PROBLEMS, IQueryBuilder::PARAM_STR_ARRAY)); break;
@@ -247,7 +285,7 @@ class FileCheckRepository {
     }
 
     private function columns(mixed $qb): mixed {
-        $qb->select('a.id', 'a.user_id', 'a.source_id', 'a.filename', 'a.nextcloud_file_id', 'a.nextcloud_path',
+        $qb->select('a.id', 'a.user_id', 'a.source_id', 'a.filename', 'a.nextcloud_file_id', 'a.nextcloud_path', 'a.cloud_identifier', 'a.excluded_at',
             't.path', 't.bytes', 't.sha256', 'c.status', 'c.detail', 'c.found_path', 'c.checked_at', 'c.content_checked_at');
         return $qb->selectAlias('t.id', 'target_id')->selectAlias('t.source_id', 'target_source_id')->selectAlias('s.name', 'source_name');
     }

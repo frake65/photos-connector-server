@@ -57,6 +57,12 @@
             return { ids, count: list && (filter.status === '' || filter.status === 'missing') ? list.summary.missing : 0 };
         }
 
+        /** Entries that can be allowed again: the selection, or the whole list of excluded photos. */
+        function excluded() {
+            const ids = Array.from(selected.keys()).filter((id) => selected.get(id) === 'excluded');
+            return { ids, count: selected.size ? ids.length : (list && filter.status === 'excluded' ? list.total : 0) };
+        }
+
         /** Buttons, selection and scope follow from the current state. */
         function update() {
             const count = selected.size || (list ? list.checkable : 0);
@@ -64,6 +70,9 @@
             root.querySelectorAll('.apc-tile, .apc-user, .apc-search').forEach((control) => { control.disabled = running; });
             body.querySelectorAll('input').forEach((box, index) => { box.disabled = running || list.files[index].status === 'not_uploaded'; });
             $('.apc-cleanup').disabled = running || missing().count === 0;
+            $('.apc-exclude').disabled = running || filter.status === 'not_uploaded' || missing().count === 0;
+            $('.apc-readmit').hidden = excluded().count === 0;
+            $('.apc-readmit').disabled = running;
             $('.apc-stop').hidden = !running;
             $('.apc-progress').hidden = !running;
             $('.apc-scope').textContent = list ? format(selected.size ? text.scopeSelected : text.scopeAll, { count: number.format(count) }) : '';
@@ -139,7 +148,7 @@
                     const result = await request(root.dataset.checkUrl, { method: 'POST', body: JSON.stringify(Object.assign({ mode, after, ids }, filter)) });
                     done += result.processed;
                     repaired += result.repaired;
-                    problems += result.processed - result.counts.ok;
+                    problems += result.processed - result.counts.ok - result.counts.excluded;
                     after = result.next;
                     progress.value = done;
                     show(text.progress, { done: number.format(done), total: number.format(total) });
@@ -156,14 +165,23 @@
             await load();
         }
 
-        async function cleanup(includeTrash) {
-            const { ids, count } = missing();
+        /** What an action applies to, and where and how it is carried out. */
+        const actions = {
+            cleanup: { url: root.dataset.cleanupUrl, done: 'removed', target: missing },
+            exclude: { url: root.dataset.excludeUrl, done: 'excluded', target: missing },
+            readmit: { url: root.dataset.readmitUrl, done: 'readmitted', target: excluded },
+        };
+
+        /** Apply an action to its target in short requests, with the reasons for skipped entries. */
+        async function apply(name, includeTrash) {
+            const action = actions[name];
+            const { ids, count } = action.target();
             const message = $('.apc-message');
             const progress = $('.apc-progress');
-            const total = { processed: 0, removed: 0, found: 0, trash: 0, unreachable: 0, busy: 0 };
+            const total = { processed: 0, done: 0 };
             const show = (template) => {
                 const reasons = Object.keys(text.kept).filter((key) => total[key]).map((key) => format(text.kept[key], { count: number.format(total[key]) }));
-                message.textContent = format(template, { removed: number.format(total.removed), kept: number.format(total.processed - total.removed) })
+                message.textContent = format(template, { removed: number.format(total.done), kept: number.format(total.processed - total.done) })
                     + (reasons.length ? ' (' + reasons.join(', ') + ')' : '');
             };
             const step = () => {
@@ -179,14 +197,16 @@
             try {
                 do {
                     const body = { user: filter.user, search: filter.search, status: filter.status, ids, includeTrash, after };
-                    const result = await request(root.dataset.cleanupUrl, { method: 'POST', body: JSON.stringify(body) });
-                    Object.keys(total).forEach((key) => { total[key] += result[key]; });
+                    const result = await request(action.url, { method: 'POST', body: JSON.stringify(body) });
+                    total.processed += result.processed;
+                    total.done += result[action.done];
+                    Object.keys(text.kept).forEach((key) => { total[key] = (total[key] || 0) + (result[key] || 0); });
                     after = result.next;
                     step();
                 } while (after !== null && !stop);
-                show(after === null ? text.cleanupDone : text.cleanupStopped);
+                show(after === null ? text[name + 'Done'] : text[name + 'Stopped']);
             } catch (error) {
-                show(text.cleanupFailed);
+                show(text[name + 'Failed']);
             }
             running = false;
             selected.clear();
@@ -195,15 +215,21 @@
         }
 
         const dialog = $('.apc-dialog');
-        $('.apc-cleanup').addEventListener('click', () => {
-            const abandoned = filter.status === 'not_uploaded';
+        let asked = '';
+        Object.keys(actions).forEach((name) => $('.apc-' + name).addEventListener('click', () => {
+            const abandoned = name === 'cleanup' && filter.status === 'not_uploaded';
+            asked = name;
+            dialog.querySelector('h3').textContent = text.title[name];
+            $('.apc-confirm').textContent = text.confirm[name];
+            dialog.querySelectorAll('[data-action]').forEach((part) => { part.hidden = part.dataset.action !== name; });
+            $('.apc-dialog__question').textContent = format(text[name + (abandoned ? 'Abandoned' : selected.size ? 'Selected' : 'All')],
+                { count: number.format(actions[name].target().count) });
             $('.apc-trash-option').hidden = abandoned;
-            $('.apc-dialog__question').textContent = format(abandoned ? text.cleanupAbandoned : selected.size ? text.cleanupSelected : text.cleanupAll, { count: number.format(missing().count) });
             $('.apc-trash').checked = false;
             dialog.showModal();
-        });
+        }));
         $('.apc-cancel').addEventListener('click', () => dialog.close());
-        $('.apc-confirm').addEventListener('click', () => { dialog.close(); cleanup($('.apc-trash').checked); });
+        $('.apc-confirm').addEventListener('click', () => { dialog.close(); apply(asked, $('.apc-trash').checked); });
         root.querySelectorAll('.apc-tile').forEach((tile) => tile.addEventListener('click', () => change({ status: tile.dataset.status })));
         root.querySelectorAll('.apc-run').forEach((button) => button.addEventListener('click', () => run(button.dataset.mode)));
         $('.apc-stop').addEventListener('click', () => { stop = true; });
