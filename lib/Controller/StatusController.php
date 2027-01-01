@@ -18,7 +18,7 @@ final class StatusController extends Controller {
         if (!$user || !str_starts_with(strtolower($this->request->getHeader('Authorization')), 'basic ')) {
             return new JSONResponse(['error' => 'Authentication required'], 401);
         }
-        return new JSONResponse(['status' => 'ok', 'app' => Application::APP_ID, 'version' => '0.9.2', 'protocols' => ['inventory' => 2],
+        return new JSONResponse(['status' => 'ok', 'app' => Application::APP_ID, 'version' => '0.9.5', 'protocols' => ['inventory' => 2],
             // Clients enable optional settings only when the server announces them.
             'features' => ['inventoryScopeFolder' => true]]);
     }

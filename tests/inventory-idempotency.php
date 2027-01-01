@@ -61,6 +61,7 @@ function inventoryIdempotencyConcurrencyScenario(): void {
     $content->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $idempotent = new OCA\ApplePhotosConnector\Migration\Version008800Date20260925000000();
     $idempotent->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
+    (new OCA\ApplePhotosConnector\Migration\Version009500Date20270101210000())->changeSchema(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $schema->apply($pdo);
     $content->postSchemaChange(new class implements OCP\Migration\IOutput {}, fn () => $schema, []);
     $pdo = null;

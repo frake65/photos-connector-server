@@ -37,16 +37,20 @@ namespace OCP\DB {
 }
 namespace OCP\DB\QueryBuilder {
     interface IQueryBuilder {
-        public const PARAM_BOOL = \PDO::PARAM_BOOL, PARAM_NULL = \PDO::PARAM_NULL, PARAM_STR = \PDO::PARAM_STR, PARAM_INT = \PDO::PARAM_INT;
+        public const PARAM_BOOL = \PDO::PARAM_BOOL, PARAM_NULL = \PDO::PARAM_NULL, PARAM_STR = \PDO::PARAM_STR, PARAM_INT = \PDO::PARAM_INT, PARAM_INT_ARRAY = 101, PARAM_STR_ARRAY = 102;
     }
 }
 namespace OCP\Migration {
     interface IOutput {}
     class SimpleMigrationStep {}
 }
+namespace OCP\Files\Cache {
+    interface IFileAccess {}
+}
 namespace OCP\Files {
     interface IRootFolder {}
     interface File {}
+    class NotFoundException extends \Exception {}
 }
 namespace OCA\Photos\Album {
     class AlbumInfo {
@@ -63,8 +67,12 @@ namespace OCA\Photos\Album {
         public function removeFile(int $albumId, int $fileId): void;
     }
 }
+namespace Psr\Container {
+    interface ContainerInterface { public function get(string $id): mixed; }
+}
 namespace OCP\Lock {
     interface ILockingProvider { public const LOCK_SHARED = 1; }
+    class LockedException extends \Exception {}
 }
 namespace TestHarness {
     class Connection implements \OCP\IDBConnection {
@@ -76,29 +84,54 @@ namespace TestHarness {
         public function rollBack(): void { $this->pdo->rollBack(); }
         public function inTransaction(): bool { return $this->pdo->inTransaction(); }
         public function lastInsertId(string $table): string { return $this->pdo->lastInsertId(); }
+        public function escapeLikeParameter(string $value): string { return addcslashes($value, '\\_%'); }
         public function getQueryBuilder(): Query { return new Query($this->pdo); }
     }
     class Query {
         private string $operation = '';
         private string $table = '';
         private array $parameters = [], $values = [], $where = [], $joins = [];
-        private string $columns = '*', $order = '';
+        private string $columns = '*', $order = '', $group = '';
+        private ?int $limit = null;
+        private int $offset = 0;
         public function __construct(private \PDO $pdo) {}
         public function select(string ...$columns): self { $this->operation = 'select'; $this->columns=implode(',', $columns) ?: '*'; return $this; }
         public function from(string $table, ?string $alias = null): self { $this->table = $table . ($alias ? ' ' . $alias : ''); return $this; }
         public function insert(string $table): self { $this->operation = 'insert'; $this->table = $table; return $this; }
+        public function delete(string $table): self { $this->operation = 'delete'; $this->table = $table; return $this; }
         public function update(string $table): self { $this->operation = 'update'; $this->table = $table; return $this; }
         public function values(array $values): self { $this->values = $values; return $this; }
         public function set(string $key, string $value): self { $this->values[$key] = $value; return $this; }
         public function where(string ...$where): self { $this->where = $where; return $this; }
+        public function andWhere(string ...$where): self { $this->where = [...$this->where, ...$where]; return $this; }
         public function orderBy(string $column, string $direction = 'ASC'): self { $this->order = " ORDER BY $column $direction"; return $this; }
+        public function selectAlias(string $select, string $alias): self {
+            $column = "$select AS $alias";
+            $this->columns = $this->operation === 'select' ? $this->columns . ',' . $column : $column;
+            $this->operation = 'select';
+            return $this;
+        }
+        public function func(): self { return $this; }
+        public function count(string $column): string { return "COUNT($column)"; }
+        public function groupBy(string $column): self { $this->group = " GROUP BY $column"; return $this; }
+        public function setMaxResults(int $limit): self { $this->limit = $limit; return $this; }
+        public function setFirstResult(int $offset): self { $this->offset = $offset; return $this; }
         public function expr(): self { return $this; }
+        public function andX(string ...$where): string { return '(' . implode(' AND ', $where) . ')'; }
+        public function neq(string $key, string $parameter): string { return "$key <> $parameter"; }
+        public function gt(string $key, string $parameter): string { return "$key > $parameter"; }
+        public function lt(string $key, string $parameter): string { return "$key < $parameter"; }
+        public function in(string $key, string $parameters): string { return "$key IN $parameters"; }
+        public function isNull(string $key): string { return "$key IS NULL"; }
+        public function iLike(string $key, string $parameter): string { return "$key LIKE $parameter ESCAPE '\\'"; }
+        public function leftJoin(string $fromAlias, string $joinTable, string $alias, string $condition): self { $this->joins[] = "LEFT JOIN $joinTable $alias ON $condition"; return $this; }
         public function orX(string ...$where): string { return '(' . implode(' OR ', $where) . ')'; }
         public function eq(string $key, string $parameter): string { return "$key = $parameter"; }
         public function isNotNull(string $key): string { return "$key IS NOT NULL"; }
         // Match Nextcloud's IExpressionBuilder: column comparisons use eq('a.id', 'm.asset_id'); there is no col().
         public function innerJoin(string $fromAlias,string $joinTable,string $alias,string $condition): self { $this->joins[]="INNER JOIN $joinTable $alias ON $condition"; return $this; }
         public function createNamedParameter(mixed $value, mixed $type = null): string {
+            if (is_array($value)) { return '(' . implode(',', array_map(fn (mixed $item): string => $this->createNamedParameter($item), $value)) . ')'; }
             $key = ':p' . count($this->parameters);
             $this->parameters[$key] = $value;
             return $key;
@@ -107,10 +140,11 @@ namespace TestHarness {
             $sql = match ($this->operation) {
                 'select' => 'SELECT ' . ($this->columns ?? '*') . ' FROM ' . $this->table . ($this->joins ? ' ' . implode(' ', $this->joins) : ''),
                 'insert' => 'INSERT INTO ' . $this->table . ' (' . implode(',', array_keys($this->values)) . ') VALUES (' . implode(',', $this->values) . ')',
+                'delete' => 'DELETE FROM ' . $this->table,
                 'update' => 'UPDATE ' . $this->table . ' SET ' . implode(',', array_map(fn ($key) => "$key = " . $this->values[$key], array_keys($this->values))),
             };
             if ($this->where) { $sql .= ' WHERE ' . implode(' AND ', $this->where); }
-            $sql .= $this->order;
+            $sql .= $this->group . $this->order . ($this->limit === null ? '' : " LIMIT {$this->limit} OFFSET {$this->offset}");
             $statement = $this->pdo->prepare($sql);
             $statement->execute($this->parameters);
             return $statement;

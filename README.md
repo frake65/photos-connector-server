@@ -3,7 +3,7 @@
 The server-side source, release preparation and issue tracker are maintained in
 the [Photos Connector server repository](https://github.com/frake65/photos-connector-server).
 
-App-ID: `apple_photos_connector`, Version 0.9.2 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
+App-ID: `apple_photos_connector`, Version 0.9.5 laut `appinfo/info.xml`. PHP ab 8.2; die App-Metadaten deklarieren ausschließlich Nextcloud 35. Die separate macOS-App **Photos Connector** ist erforderlich und wird nicht über den Nextcloud App Store verteilt. Original-Uploads, Inventory-v2 mit serverseitiger Idempotenz und additive Album-Synchronisation sind implementiert. Der kontrollierte 100-Asset-Test bleibt wegen `InventoryCore.UploadError code=8` vor nachweisbarem Inventory-Transport offen.
 
 ## macOS-App / macOS app
 
@@ -85,6 +85,120 @@ Beim Erzeugen eines Deployment-Archivs auf macOS müssen AppleDouble-Metadateien
 sh build-package.sh
 ```
 
+## Importierte Dateien prüfen und neu scannen
+
+Unter **Verwaltungseinstellungen → Photos Connector** vergleicht die App die in
+ihrer Datenbank erfassten Dateien aller Konten mit den tatsächlichen Dateien in
+Nextcloud. Die Seite ist nur für Administratoren zugänglich. Keine der
+Funktionen schreibt, verschiebt oder löscht eine Datei.
+
+| Funktion | Was geprüft wird |
+| --- | --- |
+| Schnellprüfung | Vorhandensein und Größe laut Nextcloud-Dateiindex |
+| Inhalt prüfen | zusätzlich SHA-256 der tatsächlichen Bytes |
+| Neu scannen | Dateiindex vom Speicher auffrischen, Inhalt prüfen, veraltete Zuordnungen korrigieren |
+
+| Status | Bedeutung |
+| --- | --- |
+| `ok` | Datei entspricht dem importierten Original (nach einer Schnellprüfung: vorhanden, Größe stimmt) |
+| `outdated` | Original vorhanden, aber unter anderem Pfad oder anderer Datei-ID; „Neu scannen“ korrigiert das |
+| `changed` | Inhalt weicht vom Original ab; wird nur gemeldet |
+| `missing` | Datei fehlt oder liegt im Papierkorb; der nächste Import, der das Foto enthält, lädt sie erneut hoch |
+| `error` | Prüfung nicht möglich, z. B. Datei gesperrt oder Speicher nicht verfügbar |
+| `unchecked` / `not_uploaded` | noch nie geprüft / noch kein bestätigter Upload |
+| `excluded` | Datei fehlt und wird auf Wunsch nicht wieder importiert |
+
+Dieselben Funktionen stehen als occ-Kommandos bereit, empfohlen für große
+Mediatheken und für cron:
+
+```sh
+php occ apple-photos-connector:files:status [--user USER] [--source UUID]
+php occ apple-photos-connector:files:list --status problems [--limit 100] [--offset 0]
+php occ apple-photos-connector:files:check [--full] [--user USER] [--status STATUS] [--asset ID]
+php occ apple-photos-connector:files:rescan [--user USER] [--status STATUS] [--asset ID]
+```
+
+Alle kennen `--output json`. `--status problems` fasst `outdated`, `changed`,
+`missing` und `error` zusammen. `files:check` und `files:rescan` enden mit
+Exit-Code 1, wenn Probleme übrig bleiben.
+
+Dateien, die direkt auf dem Speicher gelöscht oder ersetzt wurden, erkennt die
+Schnellprüfung erst nach „Neu scannen“ oder `occ files:scan`. Ist der Speicher
+eines Kontos nicht eingehängt, bleibt der Dateiindex unverändert.
+
+### Fehlende Einträge bereinigen
+
+Einträge mit Status `missing` bleiben dauerhaft in der Datenbank, bis sie neu
+importiert oder bereinigt werden. **Bereinigen** entfernt sie samt
+gespeicherter Albumzuordnungen, Upload-Aufträge und Upload-Ziele. Dateien werden
+nie gelöscht.
+
+```sh
+php occ apple-photos-connector:files:cleanup --dry-run
+php occ apple-photos-connector:files:cleanup [--user USER] [--source UUID] [--asset ID] [--include-trash] [--force]
+php occ apple-photos-connector:files:cleanup --not-uploaded [--dry-run] [--user USER] [--source UUID] [--asset ID] [--force]
+```
+
+Jede Datei wird vorher neu gescannt. Einträge bleiben erhalten, wenn die Datei
+wieder auftaucht, nicht erreichbar ist (zum Beispiel wegen eines nicht
+verbundenen Speichers), im Papierkorb liegt (außer mit `--include-trash`) oder
+wenn ein Import der letzten Stunde sie noch hochladen könnte.
+
+Bereinigen verhindert keinen erneuten Import: Ist das Foto noch in der
+Fotomediathek und Teil eines späteren Imports, wird es wieder hochgeladen, genau
+wie ohne Bereinigung. Soll es dauerhaft wegbleiben, stattdessen **Nicht wieder
+importieren** verwenden.
+
+`--not-uploaded`, in der Oberfläche **Bereinigen** in der Liste „Nicht
+hochgeladen“, entfernt stattdessen Einträge, deren Upload nie bestätigt wurde
+und die seit 30 Tagen in keinem Import vorkamen. Liegt an einem für sie
+reservierten Pfad doch eine Datei, bleibt der Eintrag erhalten.
+
+### Nicht wieder importieren
+
+Markiert fehlende Dateien, auch solche im Papierkorb, sodass spätere Importe das
+Foto überspringen, obwohl es noch in der Fotomediathek ist. Mac- und iPhone-App
+zeigen es dann als bereits vorhanden an.
+
+```sh
+php occ apple-photos-connector:files:exclude [--dry-run] [--user USER] [--source UUID] [--asset ID] [--force]
+php occ apple-photos-connector:files:exclude --undo [--dry-run] [--user USER] [--source UUID] [--asset ID] [--force]
+```
+
+- Der Eintrag bleibt in der Datenbank, denn nur daran wird das Foto erkannt. Das
+  Bereinigen lässt ihn stehen.
+- Bei iCloud-Fotos gilt die Markierung für alle Geräte desselben Kontos, sonst
+  nur für die jeweilige Mediathek.
+- Sie endet mit `--undo` beziehungsweise **Import wieder erlauben** oder sobald
+  eine Prüfung oder ein Import die Datei wiederfindet.
+- Bereits bereinigte Einträge lassen sich nicht mehr markieren.
+
+### Alben prüfen und reparieren
+
+Der Reiter **Alben** vergleicht die übertragenen Apple-Alben mit Nextcloud
+Photos (7.0.0 oder 8.0.0). Das Ergebnis wird bei jedem Aufruf neu ermittelt.
+
+| Status | Bedeutung |
+| --- | --- |
+| `ok` | Alle importierten Fotos sind im zugeordneten Album |
+| `incomplete` | Fotos fehlen im Album, oder ein Eintrag zeigt noch eine ersetzte Datei |
+| `missing` | Das zugeordnete Nextcloud-Album existiert nicht mehr |
+| `pending` | Das Anlegen wurde unterbrochen; wird nur gemeldet |
+| `not_synced` | Übertragen, aber nie abgeglichen; kein Problem |
+
+```sh
+php occ apple-photos-connector:album:check [--user USER] [--source UUID] [--status STATUS] [--album ID]
+php occ apple-photos-connector:album:repair --album ID | --status incomplete|missing|problems
+```
+
+Reparieren legt fehlende Alben neu an, ergänzt fehlende Fotos und ersetzt
+veraltete Einträge. Eigene Fotos im Album bleiben unberührt. Nextcloud speichert
+nicht, ob ein Album oder Foto absichtlich entfernt wurde, deshalb ist immer eine
+Auswahl nötig. In Apple Fotos aus einem Album entfernte Bilder werden nicht
+erkannt. Nach dem Verschieben oder Wiederherstellen von Dateien zuerst
+`files:rescan` ausführen: Die Albumprüfung vergleicht mit den gespeicherten
+Datei-IDs.
+
 ## Tests und statische Prüfungen
 
 Ohne Nextcloud, mit PHP 8.2+ und PDO SQLite:
@@ -107,7 +221,7 @@ Dieser Lauf verwendet Nextclouds echten QueryBuilder und dieselben Inventarszena
 ## Paketierung / Packaging
 
 Run `sh build-package.sh` from the repository root. The default
-output is `.build/server/apple_photos_connector-0.9.1.tar.gz`, containing exactly
+output is `.build/server/apple_photos_connector-0.9.5.tar.gz`, containing exactly
 one `apple_photos_connector/` directory. The script stages only runtime folders,
 README, composer metadata, LICENSE and CHANGELOG; tests and tooling are excluded.
 It strips macOS archive metadata. No signing or upload occurs.
