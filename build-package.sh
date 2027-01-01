@@ -16,7 +16,7 @@ rm "$app/lib/Command/AlbumTestResolveCommand.php" "$app/lib/Command/AlbumTestAdd
 cp "$source_dir/LICENSE" "$source_dir/CHANGELOG.md" "$source_dir/README.md" "$source_dir/composer.json" "$app/"
 find "$app" -type f \( -name '.DS_Store' -o -name '._*' \) -delete
 sh "$source_dir/check-package.sh" "$stage" "${INFO_XSD:-}"
-archive="$output_dir/apple_photos_connector-0.9.3.tar.gz"
+archive="$output_dir/apple_photos_connector-0.9.5.tar.gz"
 python3 "$source_dir/tools/create-release-archive.py" "$stage" "$archive"
 if tar -tzf "$archive" | grep -E '(^|/)(\._[^/]*|\.DS_Store)$' >/dev/null; then
     echo 'Refusing package containing AppleDouble or .DS_Store entries' >&2

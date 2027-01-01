@@ -119,6 +119,11 @@ final class AlbumSyncOrchestrator {
                     $this->debug('album.sync.album.resolve.recovered source_album='.$sourceAlbumId.' photos_action='.$albumAction);
                 }
             } catch (\Throwable $e) {
+                if (($asset['excluded_at'] ?? null) !== null) {
+                    // Its file was deleted on purpose.
+                    $out['memberships_skipped_not_imported']++;
+                    continue;
+                }
                 $this->debug('album.sync.membership.create.failure apc_album_id='.$sourceAlbumId.' apc_asset_id='.$assetId.' exception='.get_class($e));
                 $out['errors'][] = ['type'=>'membership','album_id'=>$sourceAlbumId,'asset_id'=>$assetId,'message'=>$this->failureDetail($e)];
             }

@@ -170,7 +170,7 @@ class UploadTargetService {
      * For a folder-limited ticket, identical content that already lies
      * elsewhere is copied into the reserved target on the server, which is
      * much faster than a new upload. The client then only confirms it
-     * ("present"); completion verifies the copied bytes as for any upload.
+     * ("present", flagged copiedOnServer); completion verifies the copied bytes as for any upload.
      * Without a usable source the client uploads ("missing").
      */
     private function copiedOrMissing(string $user, array $target, ?string $scope, ?array $current, int $bytes, string $sha256): array {
@@ -186,7 +186,8 @@ class UploadTargetService {
             if ($source === $target['path'] || !$this->files->exists($user, $source)) { continue; }
             try {
                 $this->files->copy($user, $source, (string)$target['path']);
-                return $this->response($target, 'present');
+                // Older clients ignore the flag and simply count an upload.
+                return $this->response($target, 'present') + ['copiedOnServer' => true];
             } catch (\Throwable) {
                 // Fall through to the next source, or to a regular upload.
             }
